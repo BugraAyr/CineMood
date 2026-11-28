@@ -39,6 +39,14 @@ MOVIE_TO_TV_ID = {"Action": 10759, "Adventure": 10759, "Animation": 16, "Comedy"
                   "Western": 37, "Romance": 18, "Music": 35}
 PROFILE_DIR = config.CACHE_DIR / "tv_profiles"
 PROFILE_DIR.mkdir(parents=True, exist_ok=True)
+# TMDB TV has no Romance / Horror / Thriller genre: derive them from a show's keywords
+KEYWORD_GENRES = {   # exact TMDB keyword names (substring matching was far too loose: "love", "demon"...)
+    "Romance": ("romance", "romantic comedy", "love triangle", "first love", "forbidden love", "love affair",
+                "romantic drama", "unrequited love", "falling in love", "love story", "dating"),
+    "Horror": ("horror", "supernatural horror", "psychological horror", "body horror", "zombie", "vampire",
+               "haunted house", "slasher", "ghost story", "zombie apocalypse"),
+    "Thriller": ("psychological thriller", "suspense", "serial killer", "horror thriller", "survival"),
+}
 EPISODE_PRIOR = {"phone": (1.2, 1.0, 0.75), "tablet": (1.1, 1.0, 0.9), "desktop": (1, 1, 1), "tv": (0.95, 1.0, 1.1)}
 
 
@@ -281,8 +289,6 @@ class TVRecommender:
         um = self.build_user(profile_id)
         ctx = self.e.context.build(mood, strategy, device, companion, hour, weekday, month, weather)
         ctx["discovery"], ctx["seed"] = discovery, seed
-        if ctx["effective_mood"] == "romantic":   # TMDB has no Romance genre for TV; romance shows are Drama/Comedy
-            ctx["boost"] = ctx["boost"] + ["Drama", "Comedy"]
         excl = set(int(x) for x in exclude) | um["watched"]
         gids = list(dict.fromkeys(MOVIE_TO_TV_ID[g] for g in (f.genres or ctx["boost"]) if g in MOVIE_TO_TV_ID))[:4]
         extra = f.tmdb_params(tv=True)
@@ -294,6 +300,17 @@ class TVRecommender:
         for page in (1, 2, 3):
             tasks.append(self.tmdb.tv_discover(gids, page=page, min_votes=mv, without_genres="10763,10767,10764,10766", **extra))
             meta.append(("discover", None))
+        # TMDB has no Romance / Horror / Thriller genre for TV -> use keywords for those moods
+        kw_genres = [g for g in (f.genres or ctx["boost"]) if g in KEYWORD_GENRES]
+        for g in kw_genres[:2]:
+            kids = await self.tmdb.keyword_ids(*KEYWORD_GENRES[g][:2])
+            if kids:
+                for page in (1, 2):
+                    tasks.append(self.tmdb.tv_discover([], page=page, min_votes=max(20, mv // 2), sort="vote_average.desc",
+                                                       with_keywords="|".join(map(str, kids)),
+                                                       without_genres="10763,10767,10764,10766,16" if g != "Romance" else "10763,10767,10764,10766",
+                                                       **extra))
+                    meta.append((f"kw:{g}", None))
         recent = {"first_air_date.gte": "2020-01-01", **extra}
         tasks.append(self.tmdb.tv_discover(gids, sort="popularity.desc", min_votes=max(20, mv // 2),
                                            without_genres="10763,10767,10764,10766", **recent))
@@ -305,11 +322,21 @@ class TVRecommender:
         pool = {}
         for (src, seed), res in zip(meta, results):
             for r in res or []:
-                if r["id"] in excl or (r.get("vote_count") or 0) < 30:
+                if r["id"] in excl or (r.get("vote_count") or 0) < (10 if (f.countries or f.providers or f.runtime_mode == "short") else 30):
                     continue
                 if set(r.get("genre_ids") or []) & {10763, 10767, 10764, 10766}:
                     continue
-                c = self._cand(r, src, seed)
+                if f.runtime_mode == "short" and src not in ("discover",) and not src.startswith("kw:"):
+                    continue          # unknown episode length from unfiltered sources
+                c = self._cand(r, src.split(":")[0] if src.startswith("kw:") else src, seed)
+                if src.startswith("kw:"):
+                    c["sources"] = {"discover"}
+                    if src[3:] not in c["genres"]:
+                        c["genres"] = c["genres"] + [src[3:]]   # known from the keyword query
+                if src.startswith("kw:") and f.providers:
+                    c["provider_ids"] = list(f.providers)
+                if src == "discover" and f.providers:
+                    c["provider_ids"] = list(f.providers)
                 if not f.check(c, tv=True):
                     continue
                 if c["tmdb_id"] in pool:
@@ -338,7 +365,13 @@ class TVRecommender:
                 c["status"] = d.get("status")
                 c["countries"] = d.get("origin_country") or c.get("countries")
                 c["provider_ids"] = provider_ids(d, region)
+                c["imdb_id"] = (d.get("external_ids") or {}).get("imdb_id")
+                kws = {k["name"].lower().strip() for k in (d.get("keywords") or {}).get("results", [])}
+                for g, words in KEYWORD_GENRES.items():
+                    if g not in c["genres"] and kws & set(words):
+                        c["genres"] = c["genres"] + [g]
         best = [c for c in best if f.check(c, strict=True, tv=True)]
+        best = [c for c in best if (self._eff(c) or 7) >= 6.0 or "watchlist" in c["sources"]]
         if not best:
             return {"items": [], "context": ctx}
         self._score(best, um, ctx)
@@ -357,7 +390,7 @@ class TVRecommender:
                 "user": {"kind": um["kind"], "name": um["name"], "shows": len(um["watched"])}}
 
     def _eff(self, c, card=None):
-        im = (card or {}).get("imdb")
+        im = (card or {}).get("imdb") or (self.imdb.get(c.get("imdb_id")) if c.get("imdb_id") else None)
         if im and im.get("votes", 0) >= 500:
             return im["rating"]
         if c.get("vote_average") and (c.get("vote_count") or 0) >= 100:
@@ -385,9 +418,9 @@ class TVRecommender:
             if c["tmdb_id"] in um["watchlist"] or "watchlist" in c["sources"]:
                 b += 0.15
                 reasons.append(("watchlist", None))
-            va = c.get("vote_average") or 0
-            if (c.get("vote_count") or 0) >= 100 and va < 6.5 and "watchlist" not in c["sources"]:
-                b *= 0.4 if va < 6.0 else 0.75
+            eff = self._eff(c)
+            if eff is not None and eff < 6.5 and "watchlist" not in c["sources"]:
+                b *= 0.4 if eff < 6.0 else 0.75
             mult, ctx_reasons = self.e.context.score(ctx, c["genres"], None, c["year"])
             ep = c.get("episode_runtime")
             if ep:
@@ -410,6 +443,8 @@ class TVRecommender:
             if "trending" in c["sources"]:
                 reasons.append(("trending", None))
             final = b * mult
+            if ctx.get("effective_mood") == "scared" and "Horror" in c["genres"]:
+                final *= 1.4                     # "scare me": real horror before crime thrillers
             if ctx.get("discovery") == "gems":
                 final *= 1.2 - 0.7 * pop[k]
             elif ctx.get("discovery") == "popular":
@@ -427,7 +462,12 @@ class TVRecommender:
     async def _card(self, c, lang, region):
         d = await self.tmdb.tv_light(c["tmdb_id"], lang)
         imdb_id = ((d or {}).get("external_ids") or {}).get("imdb_id")
-        return {"tmdb_id": c["tmdb_id"], "media": "tv", "title": (d or {}).get("name") or c["title"], "year": c["year"],
+        title = ((d or {}).get("name") or c["title"] or "").strip("\u200e\u200f\u202a\u202c ")
+        from .recommender import is_latin
+        if d and not lang.startswith("en") and title == d.get("original_name") and not is_latin(title):
+            en = await self.tmdb.tv_light(c["tmdb_id"], "en-US")
+            title = (en or {}).get("name") or title
+        return {"tmdb_id": c["tmdb_id"], "media": "tv", "title": title, "year": c["year"],
                 "overview": (d or {}).get("overview") or c["overview"], "genres": c["genres"],
                 "runtime": c.get("episode_runtime"), "seasons": c.get("seasons"), "status": c.get("status"),
                 "poster": img((d or {}).get("poster_path") or c["poster_path"]),
@@ -479,6 +519,10 @@ class TVRecommender:
             "imdb_url": f"https://www.imdb.com/title/{imdb_id}/" if imdb_id else None,
             "serializd_url": f"https://www.serializd.com/show/{tv_id}",
         }
+        from .recommender import is_latin
+        if not lang.startswith("en") and out["title"] == out["original_title"] and not is_latin(out["title"]):
+            en = await self.tmdb.tv_light(tv_id, "en-US")
+            out["title"] = (en or {}).get("name") or out["title"]
         p = load_profile(profile_id) if profile_id else None
         if p:
             s = p["shows"].get(str(tv_id))
@@ -491,7 +535,12 @@ class TVRecommender:
     async def similar(self, tv_id, lang="en-US", region="TR", profile_id=None, n=12):
         um = self.build_user(profile_id)
         res = await self.tmdb.tv_recommendations(tv_id) or []
-        cands = [self._cand(r, "tmdb_rec") for r in res if r["id"] not in um["watched"] and r["id"] != tv_id][:n]
+        cands = [self._cand(r, "tmdb_rec") for r in res if r["id"] not in um["watched"] and r["id"] != tv_id]
+        lights = await asyncio.gather(*(self.tmdb.tv_light(c["tmdb_id"]) for c in cands))
+        for c, d in zip(cands, lights):
+            if d:
+                c["imdb_id"] = (d.get("external_ids") or {}).get("imdb_id")
+        cands = [c for c in cands if (self._eff(c) or 7) >= 6.0][:n]     # same quality floor as recommendations
         for c in cands:
             c["score"], c["reasons"] = 0, []
         return await asyncio.gather(*(self._card(c, lang, region) for c in cands))

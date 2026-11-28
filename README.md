@@ -103,7 +103,7 @@ Bu proje **kişisel, ticari olmayan** bir ders projesidir; reklam, ödeme ya da 
 
 | Kaynak | Kullanım | Not |
 |---|---|---|
-| **TMDB** | meta veri, poster, fragman, oyuncular, öneriler, keşif | *This product uses the TMDB API but is not endorsed or certified by TMDB.* Atıf arayüzün alt kısmında. İstersen resmi logoyu [TMDB logolar sayfasından](https://www.themoviedb.org/about/logos-attribution) indirip `frontend/assets/tmdb.svg` olarak koy, otomatik görünür. |
+| **TMDB** | meta veri, poster, fragman, oyuncular, öneriler, keşif | *This product uses the TMDB API but is not endorsed or certified by TMDB.* Atıf arayüzün alt kısmında. |
 | **JustWatch** (TMDB üzerinden) | nereden izlenir | Arayüzde JustWatch atfı var. |
 | **IMDb** | `title.ratings.tsv.gz` resmi veri seti | *Information courtesy of IMDb (https://www.imdb.com). Used with permission.* Yalnızca kişisel/ticari olmayan kullanım. |
 | **MovieLens** | puanlar (SVD) | GroupLens Research, University of Minnesota. Ticari olmayan araştırma/eğitim kullanımı. |

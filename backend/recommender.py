@@ -24,6 +24,12 @@ def _year(date_str):
         return None
 
 
+def is_latin(text):
+    """True if the text is (mostly) Latin script, i.e. readable for a TR/EN user."""
+    letters = [ch for ch in str(text) if ch.isalpha()]
+    return not letters or sum(ord(ch) < 0x250 for ch in letters) / len(letters) > 0.7
+
+
 def _nan(x):
     return x is None or (isinstance(x, float) and math.isnan(x))
 
@@ -93,8 +99,8 @@ class Recommender:
         if not self.tmdb.available:
             return
         from . import tv as tvmod
-        todo = [(f, False) for f in p["films"].values() if not f.get("tmdb_id") and not f.get("tv_checked")]
-        todo += [(f, True) for f in p["watchlist"].values() if not f.get("tmdb_id") and not f.get("tv_checked")]
+        todo = [(f, False) for f in p["films"].values() if not f.get("tmdb_id") and not f.get("tv_checked_v2")]
+        todo += [(f, True) for f in p["watchlist"].values() if not f.get("tmdb_id") and not f.get("tv_checked_v2")]
         if not todo:
             return
 
@@ -102,14 +108,21 @@ class Recommender:
             res = await self.tmdb.tv_search(f["title"])
             yr = str(f.get("year") or "")
             pick = next((r for r in res if yr and (r.get("first_air_date") or "")[:4] in (yr, str(int(yr) - 1) if yr else "")), None)
-            return pick or (res[0] if res and lb.norm_title(res[0].get("name", "")) == lb.norm_title(f["title"]) else None)
+            pick = pick or (res[0] if res and lb.norm_title(res[0].get("name", "")) == lb.norm_title(f["title"]) else None)
+            if not pick and ":" in f["title"]:
+                # single episodes are logged as "Show: Episode" (e.g. "Black Mirror: San Junipero")
+                show = f["title"].split(":")[0].strip()
+                res = await self.tmdb.tv_search(show)
+                pick = next((r for r in res if lb.norm_title(r.get("name", "")) == lb.norm_title(show)), None)
+            return pick
 
         found = await asyncio.gather(*(find(f) for f, _ in todo))
         tp = tvmod.load_profile(p["id"]) or {"id": p["id"], "username": None, "display_name": p.get("display_name") or p["id"],
                                               "shows": {}, "watchlist": {}, "sources": []}
         n = 0
+        ep_ratings = {}
         for (f, is_wl), show in zip(todo, found):
-            f["tv_checked"] = True
+            f["tv_checked_v2"] = True
             if not show:
                 continue
             f["tv_id"] = show["id"]
@@ -119,7 +132,9 @@ class Recommender:
             else:
                 cur = tp["shows"].get(key, {"tmdb_id": show["id"], "title": show.get("name")})
                 if f.get("rating") and cur.get("source") != "local":
-                    cur["rating"] = f["rating"]
+                    ep_ratings.setdefault(key, []).append(f["rating"])
+                    vals = ep_ratings[key]                       # several episodes -> average, rounded to ½
+                    cur["rating"] = round(sum(vals) / len(vals) * 2) / 2
                 cur.setdefault("watched_date", f.get("watched_date"))
                 cur.setdefault("source", "letterboxd")
                 tp["shows"][key] = cur
@@ -366,8 +381,9 @@ class Recommender:
         extra = f.tmdb_params()
         if f.exclude_genres:
             extra["without_genres"] = ",".join(str(GENRE_NAME_TO_ID[g]) for g in f.exclude_genres if g in GENRE_NAME_TO_ID)
-        mv = 20 if f.runtime_mode == "short" else (60 if f.countries else 400)
-        for page in (1, 2, 3):
+        mv = 20 if f.runtime_mode == "short" else (25 if f.countries else (100 if f.providers else 400))
+        narrow = f.runtime_mode == "short" or f.countries or f.providers
+        for page in ((1, 2, 3, 4, 5) if narrow else (1, 2, 3)):
             tasks.append(self.tmdb.discover(gids, page=page, min_votes=mv, **extra))
             meta.append(("discover", None))
         if ctx.get("discovery") == "gems":
@@ -388,7 +404,12 @@ class Recommender:
             for r in res or []:
                 if r.get("adult"):
                     continue
-                out.append(self._cand_from_tmdb(r, src, seed))
+                c = self._cand_from_tmdb(r, src, seed)
+                if src == "discover":
+                    c["filter_ok"] = True      # TMDB already applied runtime / country / provider filters to this query
+                if src == "discover" and f.providers:
+                    c["provider_ids"] = list(f.providers)   # discover already filtered by these services in this region
+                out.append(c)
         # watchlist entries are always candidates
         for tid, w in um.watchlist.items():
             m = w.get("meta") or {}
@@ -532,13 +553,12 @@ class Recommender:
              and not set(c["genres"]) & avoid],
             [c for c in cands if mood_fit(ctx, c["genres"]) > 0],
         ]
-        for t in tiers:
+        for t in tiers[:2]:
             if len(t) >= n:
                 return t
-        for t in tiers:
-            if len(t) >= max(4, n // 2):
-                return t
-        return cands
+        # never pad with films whose main genre contradicts the mood (e.g. a drama for "funny"):
+        # a shorter list is better than a wrong one
+        return tiers[1]
 
     @staticmethod
     def _mmr(cands, n, lam=0.8):
@@ -614,16 +634,22 @@ class Recommender:
             pool[c["tmdb_id"]] = c
         pool = dict(sorted(pool.items(), key=lambda kv: -kv[1]["_pre"])[:160])
 
-        # ---- 2) live TMDB pool
+        # ---- 2) live TMDB pool  (short films / small countries / one service have far fewer votes)
+        min_votes = 10 if (f.runtime_mode == "short" or f.countries or f.providers) else 50
         for c in await self._external_candidates(um, ctx, lang, f):
             if c["tmdb_id"] in excl or not f.check(c):
+                continue
+            # items from unfiltered sources (seed recommendations, trending) with unknown runtime / country
+            # would crowd out the filtered discover results -> skip them when such a filter is active
+            if not c.get("filter_ok") and c["row"] is None and (
+                    (f.runtime_mode != "any" and c["runtime"] is None) or (f.countries and not c.get("countries"))):
                 continue
             if c["tmdb_id"] in pool:
                 pool[c["tmdb_id"]]["sources"] |= c["sources"]
                 pool[c["tmdb_id"]]["seeds"] += c["seeds"]
                 for k in ("poster_path", "backdrop_path"):
                     pool[c["tmdb_id"]][k] = pool[c["tmdb_id"]][k] or c[k]
-            elif (c["vote_count"] or 0) >= 50 or "watchlist" in c["sources"]:
+            elif (c["vote_count"] or 0) >= min_votes or "watchlist" in c["sources"]:
                 pool[c["tmdb_id"]] = c
         today = __import__("datetime").date.today()
         this_year, today_s = today.year, today.isoformat()
@@ -636,7 +662,7 @@ class Recommender:
 
         # ---- 3) score, fetch runtimes for the best external ones, re-score
         self._score(cands, um, ctx)
-        best = sorted(cands, key=lambda c: -c["score"])[:120]
+        best = sorted(cands, key=lambda c: -c["score"])[:(250 if f.providers or f.countries else 120)]
         need = [c for c in best if c["runtime"] is None or c["imdb_id"] is None or (f.countries and not c.get("countries"))
                 or (f.providers and c.get("provider_ids") is None)]
         if need and self.tmdb.available:
@@ -654,10 +680,9 @@ class Recommender:
             self._score(best, um, ctx)
         best = [c for c in best if f.check(c, strict=self.tmdb.available)]
         # hard floor: clearly weak films are dropped (watchlist excepted) unless that empties the list
-        ok = [c for c in best if (self.effective_rating(c) or 7) >= 5.8 or "watchlist" in c["sources"]
-              or c["tmdb_id"] in um.watchlist]
-        if len(ok) >= n:
-            best = ok
+        # hard floor: clearly weak films are never shown (watchlist excepted) - fewer results beat bad ones
+        best = [c for c in best if (self.effective_rating(c) or 7) >= 6.0 or "watchlist" in c["sources"]
+                or c["tmdb_id"] in um.watchlist]
         if f.min_rating:
             best = [c for c in best if (self.effective_rating(c) or c["vote_average"] or 0) >= f.min_rating]
         best = self._mood_gate(best, ctx, n)
@@ -686,8 +711,12 @@ class Recommender:
     async def _card(self, c, lang, region):
         d = await self.tmdb.light(c["tmdb_id"], lang) if self.tmdb.available else None
         imdb_id = c.get("imdb_id") or ((d or {}).get("external_ids") or {}).get("imdb_id")
+        title = ((d or {}).get("title") or c["title"] or "").strip("\u200e\u200f\u202a\u202c ")
+        if d and not lang.startswith("en") and title == d.get("original_title") and not is_latin(title):
+            en = await self.tmdb.light(c["tmdb_id"], "en-US")   # no Turkish title -> English instead of 千と千尋…
+            title = (en or {}).get("title") or title
         return {
-            "tmdb_id": c["tmdb_id"], "title": (d or {}).get("title") or c["title"], "year": c["year"],
+            "tmdb_id": c["tmdb_id"], "title": title, "year": c["year"],
             "original_title": (d or {}).get("original_title"),
             "overview": (d or {}).get("overview") or c["overview"],
             "genres": c["genres"], "runtime": c["runtime"],
@@ -758,6 +787,9 @@ class Recommender:
                 "tmdb_rating": None if _nan(row["vote_average"]) else float(row["vote_average"]),
                 "imdb_id": row["imdb"], "cast": [], "keywords": row["kw"][:14], "providers": None, "trailer": None,
             })
+        if d and not lang.startswith("en") and out.get("title") == out.get("original_title") and not is_latin(out.get("title")):
+            en = await self.tmdb.light(tmdb_id, "en-US")
+            out["title"] = (en or {}).get("title") or out["title"]
         out["imdb"] = self.imdb.get(out.get("imdb_id"))
         out.update(await self.omdb.get(self.tmdb.client, out.get("imdb_id")))
         if row is not None and not _nan(row["ml_count"]):
@@ -822,9 +854,13 @@ class Recommender:
         for k, c in enumerate(cands):
             c["score"] = 0.55 * sim[k] + 0.25 * qual[k] + 0.20 * pers[k]
             c["reasons"] = []
-        good = [c for c in cands if (self.effective_rating(c) or 7) >= 6.0]
-        if len(good) >= n:
-            cands = good
+        cands = sorted(cands, key=lambda c: -c["score"])[:n * 3]
+        need = [c for c in cands if not c.get("imdb_id")]
+        if need and self.tmdb.available:     # IMDb id -> trustworthy rating for the quality floor
+            for c, d in zip(need, await asyncio.gather(*(self.tmdb.light(c["tmdb_id"]) for c in need))):
+                if d:
+                    c["imdb_id"] = (d.get("external_ids") or {}).get("imdb_id")
+        cands = [c for c in cands if (self.effective_rating(c) or 7) >= 6.0]
         for c in cands:
             eff = self.effective_rating(c)
             if eff is not None and eff < 6.5:

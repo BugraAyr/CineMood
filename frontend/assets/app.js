@@ -142,7 +142,7 @@
     $("#langToggle").querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset.lang === S.lang));
     $("#region").innerHTML = REGIONS.map(r => `<option ${r === S.region ? "selected" : ""}>${r}</option>`).join("");
     $("#footer").innerHTML = `
-      <div class="tmdb">${esc(T().attribution_tmdb)} <a href="https://www.themoviedb.org" target="_blank" rel="noopener"><img src="/assets/tmdb.svg" alt="TMDB" onerror="this.remove()"></a></div>
+      <div class="tmdb">${esc(T().attribution_tmdb)} <a href="https://www.themoviedb.org" target="_blank" rel="noopener"><u>TMDB</u></a></div>
       <div>${esc(T().attribution_weather)}</div>
       <div>${esc(T().attribution_jw)} · <a href="https://www.justwatch.com" target="_blank" rel="noopener"><u>JustWatch</u></a></div>
       <div>${esc(T().attribution_imdb)}</div>
