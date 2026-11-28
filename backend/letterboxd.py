@@ -211,8 +211,11 @@ def merge_films(target: dict, films: list):
 
 
 def save_profile(p):
+    from . import storage
     p["updated"] = time.time()
-    (PROFILE_DIR / f"{p['id']}.json").write_text(json.dumps(p, ensure_ascii=False), encoding="utf-8")
+    path = PROFILE_DIR / f"{p['id']}.json"
+    path.write_text(json.dumps(p, ensure_ascii=False), encoding="utf-8")
+    storage.backup(path)
 
 
 def load_profile(pid):

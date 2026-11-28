@@ -70,8 +70,11 @@ def load_profile(pid):
 
 
 def save_profile(p):
+    from . import storage
     p["updated"] = time.time()
-    (PROFILE_DIR / f"{p['id']}.json").write_text(json.dumps(p, ensure_ascii=False), encoding="utf-8")
+    path = PROFILE_DIR / f"{p['id']}.json"
+    path.write_text(json.dumps(p, ensure_ascii=False), encoding="utf-8")
+    storage.backup(path)
 
 
 class TVRecommender:
@@ -359,7 +362,9 @@ class TVRecommender:
             return im["rating"]
         if c.get("vote_average") and (c.get("vote_count") or 0) >= 100:
             return float(c["vote_average"])
-        return im["rating"] if im else None
+        if im:
+            return im["rating"]
+        return float(c["vote_average"]) if c.get("vote_average") and (c.get("vote_count") or 0) >= 20 else None
 
     def _score(self, cands, um, ctx):
         V = sparse.vstack([self.e.vectorize(c["genres"], c["overview"]) for c in cands]).tocsr()

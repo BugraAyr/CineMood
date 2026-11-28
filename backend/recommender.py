@@ -369,6 +369,8 @@ class Recommender:
             return float(va)
         if im:
             return im["rating"]
+        if not _nan(va) and va is not None and (c.get("vote_count") or 0) >= 20:
+            return float(va)          # few votes, but a clearly low score is still a warning sign
         return None
 
     def match_percent(self, finals, pool):

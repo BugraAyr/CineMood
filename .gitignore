@@ -20,3 +20,7 @@ src/academic_results/
 # android signing key (keep it private) and build output
 android/*.keystore
 android/build/
+deploy/huggingface/space/
+
+# generated upload package for the Hugging Face Space
+deploy/*.zip

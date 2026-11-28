@@ -164,7 +164,11 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void saveServer(String url) {
             url = url.trim();
-            if (!url.startsWith("http://") && !url.startsWith("https://")) url = "http://" + url;
+            if (!url.startsWith("http://") && !url.startsWith("https://")) {
+                // bare IP / host:port on the home network -> http, a domain (e.g. xyz.hf.space) -> https
+                boolean local = url.matches("^[0-9.]+(:\\d+)?(/.*)?$") || url.matches("^[^/]+:\\d+(/.*)?$") || url.startsWith("localhost");
+                url = (local ? "http://" : "https://") + url;
+            }
             if (url.endsWith("/")) url = url.substring(0, url.length() - 1);
             prefs.edit().putString("server", url).apply();
             final String u = url;

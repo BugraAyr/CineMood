@@ -26,22 +26,22 @@
   <p id="sub"></p>
   <div class="err" id="err"></div>
   <label id="lbl"></label>
-  <input id="url" inputmode="url" autocapitalize="off" autocorrect="off" placeholder="192.168.1.20:8000">
+  <input id="url" inputmode="url" autocapitalize="off" autocorrect="off" placeholder="kullanici-cinemood.hf.space">
   <button id="save"></button>
   <ol id="steps"></ol>
 </div>
 <script>
   const T = {
-    tr: { sub: "Ruh hâline göre film & dizi önerileri. Uygulama, bilgisayarında çalışan CineMood sunucusuna bağlanır.",
-      err: "Sunucuya ulaşılamadı. Bilgisayarda <code>python run.py</code> çalışıyor mu, telefon aynı Wi-Fi'da mı?",
+    tr: { sub: "Ruh hâline göre film & dizi önerileri. CineMood sunucunun adresini gir.",
+      err: "Sunucuya ulaşılamadı. Adresi kontrol et (Space uyuyorsa ilk açılış ~30 sn sürebilir; ev ağında sunucu açık ve telefon aynı Wi-Fi'da olmalı).",
       lbl: "Sunucu adresi", save: "Bağlan", lang: "EN",
-      steps: ["Bilgisayarda <code>.env</code> içine <code>HOST=0.0.0.0</code> ekle", "<code>python run.py</code> ile sunucuyu başlat",
-              "Bilgisayarın yerel IP'sini bul (Windows: <code>ipconfig</code> → IPv4)", "Buraya <code>IP:8000</code> yaz (ör. 192.168.1.20:8000)"] },
-    en: { sub: "Mood-based movie & series picks. The app connects to the CineMood server running on your computer.",
-      err: "Couldn't reach the server. Is <code>python run.py</code> running and is the phone on the same Wi-Fi?",
+      steps: ["<b>Bulut (önerilen):</b> Hugging Face Space adresini yaz, ör. <code>kullanici-cinemood.hf.space</code> — bilgisayar kapalıyken de çalışır",
+              "<b>Ev ağı:</b> bilgisayarda <code>HOST=0.0.0.0</code> + <code>python run.py</code>, sonra <code>IP:8000</code> yaz (ör. 192.168.1.20:8000)"] },
+    en: { sub: "Mood-based movie & series picks. Enter your CineMood server address.",
+      err: "Couldn't reach the server. Check the address (a sleeping Space can take ~30 s to wake; on a home network the server must be running and the phone on the same Wi-Fi).",
       lbl: "Server address", save: "Connect", lang: "TR",
-      steps: ["Add <code>HOST=0.0.0.0</code> to <code>.env</code> on your computer", "Start the server with <code>python run.py</code>",
-              "Find your computer's local IP (Windows: <code>ipconfig</code> → IPv4)", "Enter <code>IP:8000</code> here (e.g. 192.168.1.20:8000)"] },
+      steps: ["<b>Cloud (recommended):</b> enter your Hugging Face Space address, e.g. <code>user-cinemood.hf.space</code> — works with your computer off",
+              "<b>Home network:</b> <code>HOST=0.0.0.0</code> + <code>python run.py</code> on your computer, then enter <code>IP:8000</code>"] },
   };
   let lang = (localStorage.getItem("setup_lang") || (navigator.language || "tr").slice(0, 2)) === "en" ? "en" : "tr";
   const failed = location.search.includes("error=1");

@@ -309,3 +309,5 @@ main { position: relative; z-index: 1; max-width: 1320px; margin: 0 auto; paddin
 @media (max-width: 680px) { .controls { grid-template-columns: 1fr; } .seg button { font-size: 12px; } }
 .featured .noimg, .d-hero .noimg { display: grid; place-items: center; text-align: center; padding: 14px; color: var(--muted); font-weight: 700;
   background: linear-gradient(160deg, #22223a, #15151f); border: 1px solid var(--line); }
+
+.login-box { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; background: rgba(10,10,15,.92); backdrop-filter: blur(10px); }

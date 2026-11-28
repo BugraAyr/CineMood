@@ -2,6 +2,7 @@
 CineMood API (FastAPI). Serves the web/PWA frontend and a JSON API that a future
 mobile app can reuse unchanged.
 """
+import asyncio
 from contextlib import asynccontextmanager
 from typing import List, Optional
 
@@ -27,6 +28,8 @@ state = {}
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     print("🚀 Starting CineMood…")
+    from . import storage
+    storage.restore()
     engine = Engine()
     engine.initialize()
     tmdb = TMDB()
@@ -45,6 +48,32 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="CineMood API", version="2.0", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+
+
+@app.middleware("http")
+async def password_gate(request, call_next):
+    """Optional shared password (APP_PASSWORD) for internet-hosted instances. Only the JSON API is gated."""
+    import hmac
+    from fastapi.responses import JSONResponse
+    path = request.url.path
+    # /api/poster only redirects to public TMDB images, so it stays open (no password in image URLs)
+    public = path in ("/api/health", "/api/auth") or path.startswith("/api/poster/")
+    if path.startswith("/api/") and not public:
+        if config.REQUIRE_PASSWORD and not config.APP_PASSWORD:
+            return JSONResponse({"detail": "set_app_password"}, status_code=503)
+        if config.APP_PASSWORD and not hmac.compare_digest(request.headers.get("x-cinemood-key", ""), config.APP_PASSWORD):
+            return JSONResponse({"detail": "auth_required"}, status_code=401)
+    return await call_next(request)
+
+
+@app.post("/api/auth")
+async def auth(req: dict):
+    import hmac
+    ok = not config.APP_PASSWORD or hmac.compare_digest(str(req.get("key", "")), config.APP_PASSWORD)
+    if not ok:
+        await asyncio.sleep(1.5)          # slows down password guessing
+        raise HTTPException(401, "wrong_password")
+    return {"ok": True}
 
 
 def rec() -> Recommender:
@@ -151,7 +180,7 @@ class LogShowRequest(BaseModel):
 @app.get("/api/health")
 async def health():
     r = rec()
-    return {"ok": True, "tmdb": r.tmdb.available, "imdb": r.imdb.ready, "omdb": bool(r.omdb.key), "serializd": config.ENABLE_SERIALIZD,
+    return {"ok": True, "auth": bool(config.APP_PASSWORD), "tmdb": r.tmdb.available, "imdb": r.imdb.ready, "omdb": bool(r.omdb.key), "serializd": config.ENABLE_SERIALIZD,
             "catalog": len(r.e.catalog), "region": config.DEFAULT_REGION,
             "moods": list(MOODS.keys()), "ml_users": sorted(int(u) for u in r.e.ratings["userId"].unique())}
 

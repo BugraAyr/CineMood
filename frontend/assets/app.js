@@ -76,12 +76,33 @@
 
   // ------------------------------------------------------------------ api
   async function api(path, opts = {}) {
-    const r = await fetch(path, { headers: opts.body && !(opts.body instanceof FormData) ? { "Content-Type": "application/json" } : {}, ...opts });
+    const headers = opts.body && !(opts.body instanceof FormData) ? { "Content-Type": "application/json" } : {};
+    const key = store.get("key", ""); if (key) headers["X-CineMood-Key"] = key;
+    const r = await fetch(path, { ...opts, headers });
     if (!r.ok) {
       let detail = r.statusText; try { detail = (await r.json()).detail; } catch {}
+      if (r.status === 401 && detail === "auth_required") showLogin();
       throw new Error(detail);
     }
     return r.json();
+  }
+  const posterApi = (id, media, size) => `/api/poster/${id}?media=${media || "movie"}${size ? "&size=" + size : ""}`;
+  function showLogin(wrong) {
+    if (document.getElementById("loginBox")) { if (wrong) document.getElementById("loginErr").style.display = "block"; return; }
+    const tr = (S.lang || "tr") === "tr";
+    const box = document.createElement("div"); box.id = "loginBox"; box.className = "login-box";
+    box.innerHTML = `<form class="glass connect" id="loginForm" style="max-width:380px;width:92vw">
+      <h3>🔒 CineMood</h3><p>${tr ? "Bu CineMood sunucusu şifre korumalı." : "This CineMood server is password protected."}</p>
+      <input class="input" id="loginKey" type="password" placeholder="${tr ? "şifre" : "password"}" autocomplete="current-password">
+      <div class="banner" id="loginErr" style="display:${wrong ? "block" : "none"};margin:0">${tr ? "Şifre yanlış." : "Wrong password."}</div>
+      <button class="btn btn-primary">${tr ? "Giriş" : "Sign in"}</button></form>`;
+    document.body.appendChild(box);
+    document.getElementById("loginForm").onsubmit = async e => {
+      e.preventDefault(); const k = document.getElementById("loginKey").value;
+      const res = await fetch("/api/auth", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: k }) });
+      if (res.ok) { store.set("key", k); location.reload(); } else document.getElementById("loginErr").style.display = "block";
+    };
+    setTimeout(() => document.getElementById("loginKey").focus(), 50);
   }
   const toast = (msg, action) => {
     const t = $("#toast"); t.textContent = msg;
@@ -453,8 +474,8 @@
     const reasons = (m.reasons || []).map(reasonText).filter(Boolean).slice(0, 2);
     return `<article class="card" data-id="${m.tmdb_id}" data-media="${m.media || "movie"}">
       <div class="pwrap">
-        <img src="${m.poster || `/api/poster/${m.tmdb_id}?media=${m.media || "movie"}`}" alt="" loading="lazy"
-          data-fallback="/api/poster/${m.tmdb_id}?media=${m.media || "movie"}" data-title="${esc(m.title)}">
+        <img src="${m.poster || posterApi(m.tmdb_id, m.media)}" alt="" loading="lazy"
+          data-fallback="${posterApi(m.tmdb_id, m.media)}" data-title="${esc(m.title)}">
         <div class="top-badges">${m.match ? `<span class="m">${m.match}% ${T().match}</span>` : "<span></span>"}
           ${opts.hide ? `<span style="display:flex;gap:6px"><button class="hide-btn" data-seen="${m.tmdb_id}" data-media="${m.media || "movie"}" title="${T().mark_watched}">👁</button>
             <button class="hide-btn" data-hide="${m.tmdb_id}" title="${T().hide}">✕</button></span>` : ""}</div>
@@ -481,8 +502,8 @@
       <div class="featured">
         <div class="bd" style="background-image:url('${f.backdrop || f.poster || ""}')"></div>
         <div class="inner">
-          <img class="poster" src="${f.poster || `/api/poster/${f.tmdb_id}?media=${f.media || "movie"}`}" alt=""
-            data-fallback="/api/poster/${f.tmdb_id}?media=${f.media || "movie"}&size=w500" data-title="${esc(f.title)}">
+          <img class="poster" src="${f.poster || posterApi(f.tmdb_id, f.media, "w500")}" alt=""
+            data-fallback="${posterApi(f.tmdb_id, f.media, "w500")}" data-title="${esc(f.title)}">
           <div>
             <span class="badge-match">● ${f.match}% ${t.match}</span>
             <h2>${esc(f.title)}</h2>
@@ -570,8 +591,8 @@
       <div class="d-hero">
         <div class="bd" style="background-image:url('${d.backdrop || d.poster || ""}')"></div>
         <div class="inner">
-          <img class="poster" src="${d.poster || `/api/poster/${d.tmdb_id}?media=${d.media || "movie"}&size=w500`}" alt=""
-            data-fallback="/api/poster/${d.tmdb_id}?media=${d.media || "movie"}&size=w500" data-title="${esc(d.title)}">
+          <img class="poster" src="${d.poster || posterApi(d.tmdb_id, d.media, "w500")}" alt=""
+            data-fallback="${posterApi(d.tmdb_id, d.media, "w500")}" data-title="${esc(d.title)}">
           <div>
             <div class="meta-line">${d.year || ""}${d.certification ? `<i class="dot"></i><span class="chip small">${esc(d.certification)}</span>` : ""}<i class="dot"></i>${runtime(d.runtime)}${tv ? " " + t.per_episode : ""}
               ${d.in_watchlist ? `<i class="dot"></i><span class="chip accent small">🔖 ${t.in_watchlist}</span>` : ""}</div>
@@ -884,6 +905,7 @@
   (async () => {
     renderShell();
     try { S.health = await api("/api/health"); } catch {}
+    if (S.health?.auth && !store.get("key", "")) { showLogin(); return; }
     if (S.profileId) { try { S.profile = await api(`/api/profile/${S.profileId}`); } catch { S.profileId = null; store.set("profile", null); } }
     if (S.tvProfileId) { try { S.tvProfile = await api(`/api/tv/profile/${S.tvProfileId}`); } catch { S.tvProfileId = null; store.set("tvProfile", null); } }
     route();
