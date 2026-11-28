@@ -1,0 +1,392 @@
+"""
+CineMood API (FastAPI). Serves the web/PWA frontend and a JSON API that a future
+mobile app can reuse unchanged.
+"""
+from contextlib import asynccontextmanager
+from typing import List, Optional
+
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from . import config
+from .context import MOODS
+from .engine import Engine
+from .filters import Filters
+from .external_ratings import IMDbRatings, OMDb
+from .recommender import Recommender
+from .tmdb import TMDB
+from .tv import TVRecommender
+from . import weather as weather_api
+
+state = {}
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    print("🚀 Starting CineMood…")
+    engine = Engine()
+    engine.initialize()
+    tmdb = TMDB()
+    ok = await tmdb.start()
+    print("   ✓ TMDB connected" if ok else "   ⚠ TMDB unavailable (no key / no network) – offline mode")
+    imdb = IMDbRatings()
+    imdb.start_background()
+    state["rec"] = Recommender(engine, tmdb, imdb, OMDb())
+    state["tv"] = TVRecommender(engine, tmdb, imdb)
+    state["tmdb"] = tmdb
+    state["imdb"] = imdb
+    print("✅ Ready → http://127.0.0.1:8000")
+    yield
+    await tmdb.close()
+
+
+app = FastAPI(title="CineMood API", version="2.0", lifespan=lifespan)
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+
+
+def rec() -> Recommender:
+    return state["rec"]
+
+
+def lang_code(lang):
+    return "tr-TR" if (lang or "").lower().startswith("tr") else "en-US"
+
+
+# ----------------------------------------------------------------------------- models
+class RecommendRequest(BaseModel):
+    profile_id: Optional[str] = None
+    partner_id: Optional[str] = None      # "watch together" second Letterboxd profile
+    ml_user_id: Optional[int] = None
+    mood: str = "normal"
+    strategy: str = Field("match", pattern="^(match|lift)$")
+    device: str = Field("tv", pattern="^(phone|tablet|desktop|tv)$")
+    companion: str = Field("alone", pattern="^(alone|partner|friends|family)$")
+    hour: int = Field(20, ge=0, le=23)
+    weekday: int = Field(6, ge=1, le=7)       # ISO: 1=Mon … 7=Sun
+    month: int = Field(1, ge=1, le=12)
+    n: int = Field(20, ge=1, le=40)
+    lang: str = "tr"
+    region: str = config.DEFAULT_REGION
+    exclude: List[int] = []
+    max_runtime: Optional[int] = None
+    only_new: bool = False
+    runtime_mode: str = Field("any", pattern="^(any|short|lt90|90to120|gt120)$")
+    genres: List[str] = []
+    exclude_genres: List[str] = []
+    countries: List[str] = []
+    year_from: Optional[int] = Field(None, ge=1900, le=2100)
+    year_to: Optional[int] = Field(None, ge=1900, le=2100)
+    min_rating: Optional[float] = Field(None, ge=0, le=10)
+    providers: List[int] = []
+    weather_kind: Optional[str] = Field(None, pattern="^(sunny|cloudy|rainy|snowy|stormy|foggy)$")
+    weather_temp: Optional[float] = None
+    discovery: str = Field("balanced", pattern="^(popular|balanced|gems)$")
+    seed: Optional[int] = Field(None, ge=0, le=2**31)
+
+    def weather(self):
+        return {"kind": self.weather_kind, "temp": self.weather_temp} if self.weather_kind else None
+
+    def filters(self):
+        return Filters(runtime_mode=self.runtime_mode, genres=self.genres, exclude_genres=self.exclude_genres,
+                       countries=[c.upper() for c in self.countries],
+                       year_from=self.year_from or (2015 if self.only_new else None), year_to=self.year_to,
+                       min_rating=self.min_rating, max_runtime=getattr(self, "max_runtime", None),
+                       providers=self.providers, region=self.region.upper())
+
+
+class ConnectRequest(BaseModel):
+    username: str
+
+
+class TVRecommendRequest(BaseModel):
+    profile_id: Optional[str] = None
+    mood: str = "normal"
+    strategy: str = Field("match", pattern="^(match|lift)$")
+    device: str = Field("tv", pattern="^(phone|tablet|desktop|tv)$")
+    companion: str = Field("alone", pattern="^(alone|partner|friends|family)$")
+    hour: int = Field(20, ge=0, le=23)
+    weekday: int = Field(6, ge=1, le=7)
+    month: int = Field(1, ge=1, le=12)
+    n: int = Field(20, ge=1, le=40)
+    lang: str = "tr"
+    region: str = config.DEFAULT_REGION
+    exclude: List[int] = []
+    only_new: bool = False
+    runtime_mode: str = Field("any", pattern="^(any|short|lt90|90to120|gt120)$")
+    genres: List[str] = []
+    exclude_genres: List[str] = []
+    countries: List[str] = []
+    year_from: Optional[int] = Field(None, ge=1900, le=2100)
+    year_to: Optional[int] = Field(None, ge=1900, le=2100)
+    min_rating: Optional[float] = Field(None, ge=0, le=10)
+    providers: List[int] = []
+    weather_kind: Optional[str] = Field(None, pattern="^(sunny|cloudy|rainy|snowy|stormy|foggy)$")
+    weather_temp: Optional[float] = None
+    discovery: str = Field("balanced", pattern="^(popular|balanced|gems)$")
+    seed: Optional[int] = Field(None, ge=0, le=2**31)
+
+    def weather(self):
+        return {"kind": self.weather_kind, "temp": self.weather_temp} if self.weather_kind else None
+
+    def filters(self):
+        return Filters(runtime_mode=self.runtime_mode, genres=self.genres, exclude_genres=self.exclude_genres,
+                       countries=[c.upper() for c in self.countries],
+                       year_from=self.year_from or (2015 if self.only_new else None), year_to=self.year_to,
+                       min_rating=self.min_rating, max_runtime=getattr(self, "max_runtime", None),
+                       providers=self.providers, region=self.region.upper())
+
+
+class LogShowRequest(BaseModel):
+    profile_id: Optional[str] = None
+    tmdb_id: int
+    rating: Optional[float] = Field(None, ge=0.5, le=5)
+    liked: bool = False
+    status: str = Field("watched", pattern="^(watched|watchlist|remove)$")
+
+
+# ----------------------------------------------------------------------------- API
+@app.get("/api/health")
+async def health():
+    r = rec()
+    return {"ok": True, "tmdb": r.tmdb.available, "imdb": r.imdb.ready, "omdb": bool(r.omdb.key), "serializd": config.ENABLE_SERIALIZD,
+            "catalog": len(r.e.catalog), "region": config.DEFAULT_REGION,
+            "moods": list(MOODS.keys()), "ml_users": sorted(int(u) for u in r.e.ratings["userId"].unique())}
+
+
+@app.post("/api/letterboxd/connect")
+async def connect(req: ConnectRequest):
+    try:
+        p = await rec().connect_letterboxd(req.username)
+    except ValueError:
+        raise HTTPException(400, "invalid_username")
+    except LookupError:
+        raise HTTPException(404, "user_not_found")
+    except Exception as ex:
+        raise HTTPException(502, f"letterboxd_unreachable: {ex}")
+    return rec().profile_view(p["id"])
+
+
+@app.post("/api/letterboxd/import")
+async def import_export(file: UploadFile = File(...), profile_id: Optional[str] = Form(None)):
+    content = await file.read()
+    if len(content) > 30 * 1024 * 1024:
+        raise HTTPException(413, "file_too_large")
+    try:
+        p = await rec().import_export(file.filename or "upload.zip", content, profile_id)
+    except Exception as ex:
+        raise HTTPException(400, f"invalid_export: {ex}")
+    return rec().profile_view(p["id"])
+
+
+@app.get("/api/profile/{pid}")
+async def profile(pid: str):
+    v = rec().profile_view(pid)
+    if not v:
+        raise HTTPException(404, "profile_not_found")
+    return v
+
+
+@app.post("/api/profile/{pid}/refresh")
+async def refresh(pid: str):
+    p = rec().get_profile(pid)
+    if not p or not p.get("username"):
+        raise HTTPException(404, "profile_not_found")
+    await rec().connect_letterboxd(p["username"])
+    return rec().profile_view(pid)
+
+
+@app.post("/api/recommend")
+async def recommend(req: RecommendRequest):
+    return await rec().recommend(
+        profile_id=req.profile_id, ml_user_id=req.ml_user_id, mood=req.mood, strategy=req.strategy,
+        device=req.device, companion=req.companion, hour=req.hour, weekday=req.weekday, month=req.month,
+        n=req.n, lang=lang_code(req.lang), region=req.region.upper(), exclude=req.exclude, filters=req.filters(),
+        partner_id=req.partner_id, weather=req.weather(), discovery=req.discovery, seed=req.seed)
+
+
+class LogMovieRequest(BaseModel):
+    profile_id: str
+    tmdb_id: int
+    rating: Optional[float] = Field(None, ge=0.5, le=5)
+    liked: bool = False
+    status: str = Field("watched", pattern="^(watched|watchlist|remove)$")
+
+
+@app.post("/api/movie/log")
+async def movie_log(req: LogMovieRequest):
+    try:
+        p = await rec().log_movie(req.profile_id, req.tmdb_id, req.rating, req.liked, req.status)
+    except LookupError:
+        raise HTTPException(404, "profile_not_found")
+    return rec().profile_view(p["id"])
+
+
+@app.get("/api/movie/{tmdb_id}")
+async def movie(tmdb_id: int, lang: str = "tr", region: str = config.DEFAULT_REGION, profile_id: Optional[str] = None):
+    d = await rec().movie_details(tmdb_id, lang_code(lang), region.upper(), profile_id)
+    if not d:
+        raise HTTPException(404, "movie_not_found")
+    return d
+
+
+@app.get("/api/movie/{tmdb_id}/similar")
+async def similar(tmdb_id: int, lang: str = "tr", region: str = config.DEFAULT_REGION,
+                  profile_id: Optional[str] = None):
+    return await rec().similar(tmdb_id, lang_code(lang), region.upper(), profile_id)
+
+
+@app.get("/api/providers")
+async def providers(region: str = config.DEFAULT_REGION, media: str = "movie"):
+    t = state["tmdb"]
+    if not t.available:
+        return []
+    d = await t.get(f"/watch/providers/{'tv' if media == 'tv' else 'movie'}", watch_region=region.upper(), ttl=7 * 24 * 3600)
+    res = sorted((d or {}).get("results", []),
+                 key=lambda p: (p.get("display_priorities") or {}).get(region.upper(), p.get("display_priority", 999)))
+    from .tmdb import img
+    return [{"id": p["provider_id"], "name": p["provider_name"], "logo": img(p.get("logo_path"), "w92")} for p in res[:40]]
+
+
+@app.post("/api/letterboxd/partner")
+async def partner(req: ConnectRequest):
+    """Connect a second Letterboxd account for 'watch together' (group) recommendations."""
+    try:
+        p = await rec().connect_letterboxd(req.username)
+    except LookupError:
+        raise HTTPException(404, "user_not_found")
+    except ValueError:
+        raise HTTPException(400, "invalid_username")
+    except Exception as ex:
+        raise HTTPException(502, f"letterboxd_unreachable: {ex}")
+    v = rec().profile_view(p["id"])
+    return {"id": v["id"], "display_name": v["display_name"], "username": v["username"], "stats": v["stats"]}
+
+
+@app.get("/api/poster/{tmdb_id}")
+async def poster(tmdb_id: int, media: str = "movie", size: str = "w342"):
+    """Fresh poster for items whose stored poster path is outdated (old Kaggle metadata)."""
+    t = state["tmdb"]
+    if size not in ("w185", "w342", "w500"):
+        size = "w342"
+    d = await t.get(f"/{'tv' if media == 'tv' else 'movie'}/{tmdb_id}", language="en-US") if t.available else None
+    if d and d.get("poster_path"):
+        return RedirectResponse(f"https://image.tmdb.org/t/p/{size}{d['poster_path']}", status_code=302,
+                                headers={"Cache-Control": "public, max-age=604800"})
+    return Response(status_code=404)
+
+
+@app.get("/api/weather")
+async def get_weather(lat: Optional[float] = None, lon: Optional[float] = None, city: Optional[str] = None,
+                      lang: str = "tr"):
+    try:
+        w = await weather_api.current(lat, lon, city, lang)
+    except Exception:
+        w = None
+    if not w:
+        raise HTTPException(404, "weather_unavailable")
+    return w
+
+
+@app.get("/api/search")
+async def search(q: str, lang: str = "tr"):
+    return await rec().search(q, lang_code(lang))
+
+
+# ----------------------------------------------------------------------------- TV series
+def tv() -> TVRecommender:
+    return state["tv"]
+
+
+@app.post("/api/serializd/connect")
+async def serializd_connect(req: ConnectRequest):
+    try:
+        p = await tv().connect_serializd(req.username)
+    except PermissionError:
+        raise HTTPException(403, "serializd_disabled")
+    except ValueError:
+        raise HTTPException(400, "invalid_username")
+    except LookupError:
+        raise HTTPException(404, "user_not_found")
+    except ConnectionError as ex:
+        raise HTTPException(502, "serializd_blocked" if "403" in str(ex) else f"serializd_unreachable: {ex}")
+    except Exception as ex:
+        raise HTTPException(502, f"serializd_unreachable: {ex}")
+    return tv().profile_view(p["id"])
+
+
+@app.post("/api/tv/import")
+async def tv_import(file: UploadFile = File(...), profile_id: Optional[str] = Form(None)):
+    content = await file.read()
+    if len(content) > 10 * 1024 * 1024:
+        raise HTTPException(413, "file_too_large")
+    try:
+        p = await tv().import_csv(profile_id, content)
+    except ValueError as ex:
+        raise HTTPException(400, str(ex))
+    return tv().profile_view(p["id"])
+
+
+@app.get("/api/tv/profile/{pid}")
+async def tv_profile(pid: str):
+    v = tv().profile_view(pid)
+    if not v:
+        raise HTTPException(404, "profile_not_found")
+    return v
+
+
+@app.post("/api/tv/log")
+async def tv_log(req: LogShowRequest):
+    try:
+        p = await tv().log_show(req.profile_id, req.tmdb_id, req.rating, req.liked, req.status)
+    except ValueError:
+        raise HTTPException(400, "invalid_profile")
+    return tv().profile_view(p["id"])
+
+
+@app.post("/api/tv/recommend")
+async def tv_recommend(req: TVRecommendRequest):
+    return await tv().recommend(
+        profile_id=req.profile_id, mood=req.mood, strategy=req.strategy, device=req.device, companion=req.companion,
+        hour=req.hour, weekday=req.weekday, month=req.month, n=req.n, lang=lang_code(req.lang),
+        region=req.region.upper(), exclude=req.exclude, filters=req.filters(),
+        weather=req.weather(), discovery=req.discovery, seed=req.seed)
+
+
+@app.get("/api/tv/{tv_id}")
+async def tv_details(tv_id: int, lang: str = "tr", region: str = config.DEFAULT_REGION, profile_id: Optional[str] = None):
+    d = await tv().details(tv_id, lang_code(lang), region.upper(), profile_id)
+    if not d:
+        raise HTTPException(404, "show_not_found")
+    return d
+
+
+@app.get("/api/tv/{tv_id}/similar")
+async def tv_similar(tv_id: int, lang: str = "tr", region: str = config.DEFAULT_REGION, profile_id: Optional[str] = None):
+    return await tv().similar(tv_id, lang_code(lang), region.upper(), profile_id)
+
+
+@app.get("/api/tv-search")
+async def tv_search(q: str, lang: str = "tr"):
+    return await tv().search(q, lang_code(lang))
+
+
+# ----------------------------------------------------------------------------- frontend
+app.mount("/assets", StaticFiles(directory=config.FRONTEND_DIR / "assets"), name="assets")
+
+
+@app.get("/manifest.webmanifest")
+async def manifest():
+    return FileResponse(config.FRONTEND_DIR / "manifest.webmanifest", media_type="application/manifest+json")
+
+
+@app.get("/sw.js")
+async def sw():
+    return FileResponse(config.FRONTEND_DIR / "sw.js", media_type="application/javascript")
+
+
+@app.get("/{path:path}")
+async def spa(path: str):
+    return FileResponse(config.FRONTEND_DIR / "index.html")

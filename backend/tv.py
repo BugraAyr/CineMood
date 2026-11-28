@@ -1,0 +1,482 @@
+"""
+TV-series recommender.
+
+There is no MovieLens-style rating matrix for TV, so the hybrid is built from:
+  * content   : the same TF-IDF space as movies (genres + keywords + overview), user taste vector
+                from Serializd / locally logged ratings, likes and watchlist
+  * item-item : TMDB's /tv/{id}/recommendations graph seeded with the user's best-rated shows
+                (an implicit collaborative signal: "people who watched X also watched Y")
+  * quality   : Bayesian-averaged TMDB vote
+  * context   : the same mood / survey / DePaul priors as movies (TV genres mapped to movie genres),
+                device prior on *episode* length, late-night penalty for long episodes
+  * MMR diversity re-ranking + explanations
+"""
+import asyncio
+import json
+import math
+import re
+import time
+
+import numpy as np
+from scipy import sparse
+import scipy.sparse.linalg  # noqa: F401
+
+from . import config
+from . import serializd
+from .engine import pct_rank, weighted_rating
+from .filters import Filters, provider_ids
+from .tmdb import img
+
+TV_GENRES = {10759: "Action & Adventure", 16: "Animation", 35: "Comedy", 80: "Crime", 99: "Documentary",
+             18: "Drama", 10751: "Family", 10762: "Kids", 9648: "Mystery", 10763: "News", 10764: "Reality",
+             10765: "Sci-Fi & Fantasy", 10766: "Soap", 10767: "Talk", 10768: "War & Politics", 37: "Western"}
+TV_TO_MOVIE = {"Action & Adventure": ["Action", "Adventure"], "Sci-Fi & Fantasy": ["Science Fiction", "Fantasy"],
+               "War & Politics": ["War", "History"], "Kids": ["Family", "Animation"], "Soap": ["Drama", "Romance"],
+               "Reality": ["Documentary"], "Talk": ["Comedy"], "News": ["Documentary"]}
+MOVIE_TO_TV_ID = {"Action": 10759, "Adventure": 10759, "Animation": 16, "Comedy": 35, "Crime": 80,
+                  "Documentary": 99, "Drama": 18, "Family": 10751, "Fantasy": 10765, "Science Fiction": 10765,
+                  "Mystery": 9648, "Thriller": 9648, "Horror": 9648, "War": 10768, "History": 10768,
+                  "Western": 37, "Romance": 18, "Music": 35}
+PROFILE_DIR = config.CACHE_DIR / "tv_profiles"
+PROFILE_DIR.mkdir(parents=True, exist_ok=True)
+EPISODE_PRIOR = {"phone": (1.2, 1.0, 0.75), "tablet": (1.1, 1.0, 0.9), "desktop": (1, 1, 1), "tv": (0.95, 1.0, 1.1)}
+
+
+def movie_genres(tv_genres):
+    out = []
+    for g in tv_genres:
+        for m in TV_TO_MOVIE.get(g, [g]):
+            if m not in out:
+                out.append(m)
+    return out
+
+
+def _year(d):
+    try:
+        return int(str(d)[:4])
+    except (TypeError, ValueError):
+        return None
+
+
+def _valid_pid(pid):
+    return bool(re.match(r"^[A-Za-z0-9_.\-]{2,60}$", pid or ""))
+
+
+def load_profile(pid):
+    if not _valid_pid(pid):
+        return None
+    f = PROFILE_DIR / f"{pid}.json"
+    return json.loads(f.read_text(encoding="utf-8")) if f.exists() else None
+
+
+def save_profile(p):
+    p["updated"] = time.time()
+    (PROFILE_DIR / f"{p['id']}.json").write_text(json.dumps(p, ensure_ascii=False), encoding="utf-8")
+
+
+class TVRecommender:
+    def __init__(self, engine, tmdb, imdb):
+        self.e = engine
+        self.tmdb = tmdb
+        self.imdb = imdb
+
+    # ------------------------------------------------------------- profile
+    async def _meta(self, tv_id):
+        d = await self.tmdb.get(f"/tv/{tv_id}", language="en-US", append_to_response="keywords")
+        if not d:
+            return None
+        return {"title": d.get("name"), "overview": d.get("overview"), "genres": [g["name"] for g in d.get("genres", [])],
+                "keywords": [k["name"] for k in (d.get("keywords") or {}).get("results", [])][:20],
+                "poster_path": d.get("poster_path"), "year": _year(d.get("first_air_date")),
+                "vote_average": d.get("vote_average"), "vote_count": d.get("vote_count"),
+                "episode_run_time": (d.get("episode_run_time") or [None])[0], "seasons": d.get("number_of_seasons")}
+
+    async def _resolve(self, p):
+        todo = [s for s in list(p["shows"].values()) + list(p["watchlist"].values()) if not s.get("meta")]
+        metas = await asyncio.gather(*(self._meta(s["tmdb_id"]) for s in todo))
+        for s, m in zip(todo, metas):
+            if m:
+                s["meta"] = m
+                s["title"] = s.get("title") or m["title"]
+        save_profile(p)
+        return p
+
+    async def connect_serializd(self, username):
+        data = await serializd.fetch_user(username.strip().lstrip("@"))
+        pid = username.strip().lstrip("@").lower()
+        p = load_profile(pid) or {"id": pid, "username": username, "display_name": username,
+                                  "shows": {}, "watchlist": {}, "sources": []}
+        for sid, s in data["shows"].items():
+            cur = p["shows"].get(str(sid), {})
+            if cur.get("source") == "local" and cur.get("rating"):
+                s["rating"] = cur["rating"]          # local edits win
+            p["shows"][str(sid)] = {**cur, **s, "meta": cur.get("meta")}
+        for sid, w in data["watchlist"].items():
+            p["watchlist"].setdefault(str(sid), w)
+        if "serializd" not in p["sources"]:
+            p["sources"].append("serializd")
+        return await self._resolve(p)
+
+    async def log_show(self, pid, tv_id, rating=None, liked=False, status="watched"):
+        pid = (pid or "me").lower()
+        if not _valid_pid(pid):
+            raise ValueError("invalid_profile")
+        p = load_profile(pid) or {"id": pid, "username": None, "display_name": pid, "shows": {}, "watchlist": {},
+                                  "sources": ["local"]}
+        key = str(int(tv_id))
+        if status == "remove":
+            p["shows"].pop(key, None)
+            p["watchlist"].pop(key, None)
+        elif status == "watchlist":
+            p["watchlist"][key] = {"tmdb_id": int(tv_id), "title": None, "source": "local"}
+        else:
+            p["watchlist"].pop(key, None)
+            cur = p["shows"].get(key, {"tmdb_id": int(tv_id), "title": None})
+            cur.update({"rating": rating, "liked": liked, "source": "local",
+                        "watched_date": cur.get("watched_date") or time.strftime("%Y-%m-%d")})
+            p["shows"][key] = cur
+        if "local" not in p["sources"]:
+            p["sources"].append("local")
+        return await self._resolve(p)
+
+    async def import_csv(self, pid, content: bytes):
+        """Generic TV list import (Serializd/TV Time/Trakt/self-made CSV): columns like
+        title|name|show, optional year, rating (0.5–5 or 1–10), status (watched/watchlist)."""
+        import csv, io
+        pid = (pid or "me").lower()
+        if not _valid_pid(pid):
+            raise ValueError("invalid_profile")
+        text = content.decode("utf-8-sig", errors="ignore")
+        rows = list(csv.DictReader(io.StringIO(text)))
+        if not rows:
+            raise ValueError("empty_csv")
+        low = {k.lower().strip(): k for k in rows[0].keys() if k}
+        col = lambda *names: next((low[n] for n in names if n in low), None)
+        c_title = col("title", "name", "show", "show name", "series", "dizi", "showname")
+        c_year, c_rating, c_status = col("year", "yil", "yıl", "first_air_year"), col("rating", "puan", "score", "my rating"), col("status", "list", "durum")
+        c_id = col("tmdb_id", "tmdb", "tmdbid", "showid")
+        if not c_title and not c_id:
+            raise ValueError("no_title_column")
+        p = load_profile(pid) or {"id": pid, "username": None, "display_name": pid, "shows": {}, "watchlist": {}, "sources": []}
+
+        async def resolve(r):
+            tid = None
+            if c_id and str(r.get(c_id) or "").strip().isdigit():
+                tid = int(r[c_id])
+            elif c_title and (r.get(c_title) or "").strip():
+                res = await self.tmdb.tv_search(r[c_title].strip())
+                yr = str(r.get(c_year) or "")[:4] if c_year else ""
+                pick = next((x for x in res if yr and (x.get("first_air_date") or "").startswith(yr)), res[0] if res else None)
+                tid = pick["id"] if pick else None
+            return tid
+
+        ids = await asyncio.gather(*(resolve(r) for r in rows))
+        n = 0
+        for r, tid in zip(rows, ids):
+            if not tid:
+                continue
+            rating = None
+            try:
+                v = float(str(r.get(c_rating) or "").replace(",", ".")) if c_rating else 0
+                rating = (v / 2 if v > 5 else v) or None
+            except ValueError:
+                pass
+            status = str(r.get(c_status) or "").lower() if c_status else ""
+            key = str(tid)
+            if "watchlist" in status or "plan" in status or "izlenecek" in status:
+                p["watchlist"].setdefault(key, {"tmdb_id": tid, "title": r.get(c_title) if c_title else None, "source": "import"})
+            else:
+                cur = p["shows"].get(key, {"tmdb_id": tid, "title": r.get(c_title) if c_title else None})
+                cur.update({"rating": rating or cur.get("rating"), "source": "import"})
+                p["shows"][key] = cur
+            n += 1
+        if "import" not in p["sources"]:
+            p["sources"].append("import")
+        return await self._resolve(p)
+
+    def profile_view(self, pid):
+        p = load_profile(pid)
+        if not p:
+            return None
+        def view(s):
+            m = s.get("meta") or {}
+            return {"tmdb_id": s["tmdb_id"], "title": s.get("title") or m.get("title"), "year": m.get("year"),
+                    "rating": s.get("rating"), "liked": s.get("liked"), "watched_date": s.get("watched_date"),
+                    "poster": img(m.get("poster_path"), "w342"), "genres": m.get("genres", []), "media": "tv",
+                    "seasons": s.get("seasons"), "source": s.get("source")}
+        shows = sorted((view(s) for s in p["shows"].values()), key=lambda x: x["watched_date"] or "", reverse=True)
+        wl = [view(s) for s in p["watchlist"].values()]
+        rated = [s["rating"] for s in shows if s["rating"]]
+        from collections import Counter
+        genres = Counter(g for s in shows for g in s["genres"])
+        return {"id": p["id"], "username": p.get("username"), "display_name": p.get("display_name"),
+                "sources": p.get("sources", []),
+                "stats": {"shows": len(shows), "rated": len(rated), "watchlist": len(wl),
+                          "avg_rating": round(float(np.mean(rated)), 2) if rated else None,
+                          "top_genres": genres.most_common(8)},
+                "shows": shows, "watchlist": wl}
+
+    # ------------------------------------------------------------- user model
+    def _vec(self, meta):
+        return self.e.vectorize(movie_genres(meta.get("genres") or []), meta.get("overview"), meta.get("keywords") or [])
+
+    def build_user(self, pid):
+        p = load_profile(pid) if pid else None
+        um = {"name": None, "watched": set(), "watchlist": set(), "films": [], "taste": None, "kind": "guest"}
+        if not p:
+            return um
+        um["kind"], um["name"] = "tv", p.get("display_name")
+        rated = [s["rating"] for s in p["shows"].values() if s.get("rating")]
+        mean = float(np.mean(rated)) if rated else 3.5
+        vecs, ws = [], []
+        for s in p["shows"].values():
+            um["watched"].add(int(s["tmdb_id"]))
+            m = s.get("meta")
+            if not m:
+                continue
+            r = s.get("rating")
+            std = max(float(np.std(rated)) if len(rated) > 2 else 0.75, 0.5)
+            w = float(np.clip((r - mean) / std, -1.5, 1.5)) if r else (0.6 if s.get("liked") else 0.15)
+            if r and s.get("liked"):
+                w += 0.3
+            if abs(w) < 1e-6:
+                w = 0.1
+            v = self._vec(m)
+            vecs.append(v)
+            ws.append(w)
+            um["films"].append({"tmdb_id": int(s["tmdb_id"]), "title": s.get("title") or m.get("title"), "weight": w, "vec": v})
+        for s in p["watchlist"].values():
+            um["watchlist"].add(int(s["tmdb_id"]))
+            if s.get("meta"):
+                vecs.append(self._vec(s["meta"]))
+                ws.append(0.25)
+        if vecs:
+            t = sparse.csr_matrix(np.asarray(sparse.vstack(vecs).T @ np.array(ws)).reshape(1, -1))
+            n = sparse.linalg.norm(t)
+            um["taste"] = t / n if n > 0 else None
+        um["films"].sort(key=lambda f: -f["weight"])
+        return um
+
+    # ------------------------------------------------------------- recommend
+    def _cand(self, r, source, seed=None):
+        gids = r.get("genre_ids") or [g["id"] for g in r.get("genres", [])]
+        tvg = [TV_GENRES[g] for g in gids if g in TV_GENRES]
+        return {"tmdb_id": r["id"], "title": r.get("name"), "year": _year(r.get("first_air_date")), "tv_genres": tvg,
+                "genres": movie_genres(tvg), "overview": r.get("overview") or "", "poster_path": r.get("poster_path"),
+                "backdrop_path": r.get("backdrop_path"), "vote_average": r.get("vote_average"),
+                "vote_count": r.get("vote_count"), "popularity": r.get("popularity"),
+                "lang": r.get("original_language"), "first_air": r.get("first_air_date"), "countries": r.get("origin_country") or None, "sources": {source}, "seeds": [seed] if seed else [],
+                "episode_runtime": None}
+
+    async def recommend(self, profile_id=None, mood="normal", strategy="match", device="tv", companion="alone",
+                        hour=20, weekday=6, month=1, n=20, lang="en-US", region="TR", exclude=(), filters: Filters = None,
+                        weather=None, discovery="balanced", seed=None):
+        f = filters or Filters()
+        f.region = region
+        if not self.tmdb.available:
+            return {"items": [], "offline": True}
+        um = self.build_user(profile_id)
+        ctx = self.e.context.build(mood, strategy, device, companion, hour, weekday, month, weather)
+        ctx["discovery"], ctx["seed"] = discovery, seed
+        if ctx["effective_mood"] == "romantic":   # TMDB has no Romance genre for TV; romance shows are Drama/Comedy
+            ctx["boost"] = ctx["boost"] + ["Drama", "Comedy"]
+        excl = set(int(x) for x in exclude) | um["watched"]
+        gids = list(dict.fromkeys(MOVIE_TO_TV_ID[g] for g in (f.genres or ctx["boost"]) if g in MOVIE_TO_TV_ID))[:4]
+        extra = f.tmdb_params(tv=True)
+        mv = 40 if f.countries else 200
+        tasks, meta = [], []
+        for fl in [x for x in um["films"] if x["weight"] > 0][:8]:
+            tasks.append(self.tmdb.tv_recommendations(fl["tmdb_id"]))
+            meta.append(("tmdb_rec", fl["title"]))
+        for page in (1, 2, 3):
+            tasks.append(self.tmdb.tv_discover(gids, page=page, min_votes=mv, without_genres="10763,10767,10764,10766", **extra))
+            meta.append(("discover", None))
+        recent = {"first_air_date.gte": "2020-01-01", **extra}
+        tasks.append(self.tmdb.tv_discover(gids, sort="popularity.desc", min_votes=max(20, mv // 2),
+                                           without_genres="10763,10767,10764,10766", **recent))
+        meta.append(("discover", None))
+        if not f.active:
+            tasks.append(self.tmdb.tv_trending())
+            meta.append(("trending", None))
+        results = await asyncio.gather(*tasks)
+        pool = {}
+        for (src, seed), res in zip(meta, results):
+            for r in res or []:
+                if r["id"] in excl or (r.get("vote_count") or 0) < 30:
+                    continue
+                if set(r.get("genre_ids") or []) & {10763, 10767, 10764, 10766}:
+                    continue
+                c = self._cand(r, src, seed)
+                if not f.check(c, tv=True):
+                    continue
+                if c["tmdb_id"] in pool:
+                    pool[c["tmdb_id"]]["sources"] |= c["sources"]
+                    pool[c["tmdb_id"]]["seeds"] += c["seeds"]
+                else:
+                    pool[c["tmdb_id"]] = c
+        for tid in um["watchlist"] - excl:
+            if tid not in pool:
+                d = await self.tmdb.get(f"/tv/{tid}", language="en-US")
+                if d:
+                    pool[tid] = self._cand(d, "watchlist")
+            if tid in pool:
+                pool[tid]["sources"].add("watchlist")
+        today_s = __import__("datetime").date.today().isoformat()
+        cands = [c for c in pool.values() if f.check(c, tv=True) and not (c.get("first_air") and c["first_air"] > today_s)]
+        if not cands:
+            return {"items": [], "context": ctx}
+        self._score(cands, um, ctx)
+        best = sorted(cands, key=lambda c: -c["score"])[:50]
+        lights = await asyncio.gather(*(self.tmdb.tv_light(c["tmdb_id"]) for c in best))
+        for c, d in zip(best, lights):
+            if d:
+                c["episode_runtime"] = (d.get("episode_run_time") or [None])[0]
+                c["seasons"] = d.get("number_of_seasons")
+                c["status"] = d.get("status")
+                c["countries"] = d.get("origin_country") or c.get("countries")
+                c["provider_ids"] = provider_ids(d, region)
+        best = [c for c in best if f.check(c, strict=True, tv=True)]
+        if not best:
+            return {"items": [], "context": ctx}
+        self._score(best, um, ctx)
+        from .recommender import Recommender
+        best = Recommender._mood_gate(best, ctx, n)
+        final = Recommender._mmr(best, n)
+        items = await asyncio.gather(*(self._card(c, lang, region) for c in final))
+        top = max((c["score"] for c in final), default=1) or 1
+        for it, c in zip(items, final):
+            it["match"] = int(round(62 + 36 * c["score"] / top))
+        return {"items": items, "context": ctx,
+                "user": {"kind": um["kind"], "name": um["name"], "shows": len(um["watched"])}}
+
+    def _score(self, cands, um, ctx):
+        V = sparse.vstack([self.e.vectorize(c["genres"], c["overview"]) for c in cands]).tocsr()
+        quality = pct_rank(weighted_rating([c["vote_average"] for c in cands], [c["vote_count"] for c in cands], m=150, c=7.0))
+        pop = pct_rank([math.log1p(c["popularity"] or 0) for c in cands])
+        ext = pct_rank([min(len(c["seeds"]), 3) / 3 + (0.2 if "discover" in c["sources"] else 0) for c in cands])
+        if um["taste"] is not None:
+            cb_raw = np.asarray((V @ um["taste"].T).todense()).ravel()
+            base = 0.45 * pct_rank(cb_raw) + 0.25 * ext + 0.22 * quality + 0.08 * pop
+        else:
+            cb_raw = np.zeros(len(cands))
+            base = 0.55 * quality + 0.25 * pop + 0.2 * ext
+        pos = [f for f in um["films"] if f["weight"] > 0][:40]
+        sim_pos = np.asarray((V @ sparse.vstack([f["vec"] for f in pos]).T).todense()) if pos else None
+        for k, c in enumerate(cands):
+            reasons = []
+            b = base[k]
+            if c["tmdb_id"] in um["watchlist"] or "watchlist" in c["sources"]:
+                b += 0.15
+                reasons.append(("watchlist", None))
+            mult, ctx_reasons = self.e.context.score(ctx, c["genres"], None, c["year"])
+            ep = c.get("episode_runtime")
+            if ep:
+                short, mid, long_ = EPISODE_PRIOR.get(ctx["device"], (1, 1, 1))
+                f = short if ep <= 35 else (mid if ep <= 55 else long_)
+                if ctx["late"] and ep > 55:
+                    f *= 0.9
+                mult *= f
+                if f > 1.05:
+                    ctx_reasons.append(("episode", int(ep)))
+            if sim_pos is not None and cb_raw[k] > 0:
+                j = int(np.argmax(sim_pos[k]))
+                if sim_pos[k, j] > 0.12:
+                    reasons.append(("because", pos[j]["title"]))
+            if c["seeds"] and not any(r[0] == "because" for r in reasons):
+                reasons.append(("tmdb_rec", c["seeds"][0]))
+            reasons += [r for r in ctx_reasons if r[0] != "device"]
+            if quality[k] > 0.9:
+                reasons.append(("acclaimed", None))
+            if "trending" in c["sources"]:
+                reasons.append(("trending", None))
+            final = b * mult
+            if ctx.get("discovery") == "gems":
+                final *= 1.2 - 0.7 * pop[k]
+            elif ctx.get("discovery") == "popular":
+                final *= 0.7 + 0.6 * pop[k]
+            if ctx.get("seed"):
+                final *= 1 + 0.18 * float(np.random.default_rng((int(ctx["seed"]) * 1000003 + c["tmdb_id"]) % (2**32)).standard_normal())
+            c["score"] = float(final)
+            c["reasons"] = reasons
+            c["_vec"] = V[k]
+
+    def _providers(self, d, region):
+        from .recommender import Recommender
+        return Recommender._providers(d, region)
+
+    async def _card(self, c, lang, region):
+        d = await self.tmdb.tv_light(c["tmdb_id"], lang)
+        imdb_id = ((d or {}).get("external_ids") or {}).get("imdb_id")
+        return {"tmdb_id": c["tmdb_id"], "media": "tv", "title": (d or {}).get("name") or c["title"], "year": c["year"],
+                "overview": (d or {}).get("overview") or c["overview"], "genres": c["genres"],
+                "runtime": c.get("episode_runtime"), "seasons": c.get("seasons"), "status": c.get("status"),
+                "poster": img((d or {}).get("poster_path") or c["poster_path"]),
+                "backdrop": img((d or {}).get("backdrop_path") or c.get("backdrop_path"), "w1280"),
+                "tmdb_rating": round(float(c["vote_average"] or 0), 1) or None,
+                "imdb": self.imdb.get(imdb_id), "imdb_id": imdb_id,
+                "reasons": [{"code": k, "value": v} for k, v in c["reasons"]][:4],
+                "providers": self._providers(d, region) if d else None, "score": round(c["score"], 4)}
+
+    # ------------------------------------------------------------- details
+    async def details(self, tv_id, lang="en-US", region="TR", profile_id=None):
+        d = await self.tmdb.tv_details(tv_id, lang)
+        if not d:
+            return None
+        if not d.get("overview") and lang != "en-US":
+            en = await self.tmdb.get(f"/tv/{tv_id}", language="en-US")
+            d["overview"] = (en or {}).get("overview")
+        vids = [v for v in (d.get("videos") or {}).get("results", []) if v.get("site") == "YouTube"]
+        vids.sort(key=lambda v: (v.get("type") != "Trailer", not v.get("official"), -(v.get("size") or 0),
+                                 v.get("iso_639_1") not in (lang[:2], "en")))
+        imdb_id = (d.get("external_ids") or {}).get("imdb_id")
+        cert = next((r.get("rating") for r in (d.get("content_ratings") or {}).get("results", [])
+                     if r.get("iso_3166_1") == region and r.get("rating")), None)
+        cast = (d.get("aggregate_credits") or {}).get("cast", [])[:15]
+        nxt = d.get("next_episode_to_air") or {}
+        out = {
+            "tmdb_id": tv_id, "media": "tv", "title": d.get("name"), "original_title": d.get("original_name"),
+            "tagline": d.get("tagline"), "overview": d.get("overview"), "year": _year(d.get("first_air_date")),
+            "release_date": d.get("first_air_date"), "last_air_date": d.get("last_air_date"),
+            "runtime": (d.get("episode_run_time") or [None])[0], "genres": movie_genres([g["name"] for g in d.get("genres", [])]),
+            "poster": img(d.get("poster_path")), "backdrop": img(d.get("backdrop_path"), "original"),
+            "tmdb_rating": round(d.get("vote_average") or 0, 1), "tmdb_votes": d.get("vote_count"),
+            "imdb_id": imdb_id, "imdb": self.imdb.get(imdb_id), "certification": cert,
+            "seasons": d.get("number_of_seasons"), "episodes": d.get("number_of_episodes"), "status": d.get("status"),
+            "networks": [{"name": n["name"], "logo": img(n.get("logo_path"), "w92")} for n in d.get("networks", [])][:3],
+            "directors": [c["name"] for c in d.get("created_by", [])],
+            "languages": [l.get("english_name") for l in d.get("spoken_languages", [])],
+            "keywords": [k["name"] for k in (d.get("keywords") or {}).get("results", [])][:14],
+            "cast": [{"name": c["name"], "character": (c.get("roles") or [{}])[0].get("character"),
+                      "photo": img(c.get("profile_path"), "w185")} for c in cast],
+            "trailer": vids[0]["key"] if vids else None,
+            "videos": [{"key": v["key"], "name": v["name"], "type": v["type"], "lang": v.get("iso_639_1")} for v in vids[:6]],
+            "providers": self._providers(d, region),
+            "season_list": [{"name": s["name"], "episodes": s.get("episode_count"), "year": _year(s.get("air_date")),
+                             "poster": img(s.get("poster_path"), "w185")} for s in d.get("seasons", []) if s.get("season_number")],
+            "next_episode": {"name": nxt.get("name"), "date": nxt.get("air_date"), "season": nxt.get("season_number"),
+                             "episode": nxt.get("episode_number")} if nxt else None,
+            "tmdb_url": f"https://www.themoviedb.org/tv/{tv_id}",
+            "imdb_url": f"https://www.imdb.com/title/{imdb_id}/" if imdb_id else None,
+            "serializd_url": f"https://www.serializd.com/show/{tv_id}",
+        }
+        p = load_profile(profile_id) if profile_id else None
+        if p:
+            s = p["shows"].get(str(tv_id))
+            if s:
+                out["user"] = {"rating": s.get("rating"), "liked": s.get("liked"), "watched_date": s.get("watched_date"),
+                               "review": s.get("review")}
+            out["in_watchlist"] = str(tv_id) in p["watchlist"]
+        return out
+
+    async def similar(self, tv_id, lang="en-US", region="TR", profile_id=None, n=12):
+        um = self.build_user(profile_id)
+        res = await self.tmdb.tv_recommendations(tv_id) or []
+        cands = [self._cand(r, "tmdb_rec") for r in res if r["id"] not in um["watched"] and r["id"] != tv_id][:n]
+        for c in cands:
+            c["score"], c["reasons"] = 0, []
+        return await asyncio.gather(*(self._card(c, lang, region) for c in cands))
+
+    async def search(self, q, lang="en-US"):
+        return [{"tmdb_id": r["id"], "media": "tv", "title": r.get("name"), "year": _year(r.get("first_air_date")),
+                 "poster": img(r.get("poster_path"), "w342"), "tmdb_rating": r.get("vote_average")}
+                for r in (await self.tmdb.tv_search(q, lang))[:20]]

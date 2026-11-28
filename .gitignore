@@ -1,0 +1,22 @@
+# secrets
+.env
+
+# local caches (TMDB responses, IMDb dataset, Letterboxd/Serializd profiles)
+.cache/
+
+# python
+__pycache__/
+*.pyc
+venv/
+.venv/
+
+# IDE
+.idea/
+.vscode/
+
+# old benchmark outputs
+src/academic_results/
+
+# android signing key (keep it private) and build output
+android/*.keystore
+android/build/

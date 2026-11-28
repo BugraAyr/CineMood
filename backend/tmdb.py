@@ -1,0 +1,153 @@
+"""
+Thin async TMDB v3 client with an on-disk cache.
+
+Usage terms (personal, non-commercial): https://www.themoviedb.org/api-terms-of-use
+ - The UI shows "This product uses the TMDB API but is not endorsed or certified by TMDB."
+ - Watch-provider data comes from JustWatch through TMDB and is attributed to JustWatch in the UI.
+ - Responses are cached locally (7 days) to keep request volume low.
+"""
+import asyncio
+import hashlib
+import json
+import time
+
+import httpx
+
+from . import config
+
+BASE = "https://api.themoviedb.org/3"
+IMG = "https://image.tmdb.org/t/p/"
+
+
+def img(path, size="w500"):
+    return f"{IMG}{size}{path}" if path else None
+
+
+class TMDB:
+    def __init__(self, api_key=config.TMDB_API_KEY):
+        self.api_key = api_key
+        self.cache_dir = config.CACHE_DIR / "tmdb"
+        self.cache_dir.mkdir(parents=True, exist_ok=True)
+        self.sem = asyncio.Semaphore(config.TMDB_MAX_CONCURRENCY)
+        self.client = None
+        self.available = bool(api_key)
+        self._mem = {}
+
+    async def start(self):
+        self.client = httpx.AsyncClient(timeout=config.HTTP_TIMEOUT, headers={"User-Agent": config.USER_AGENT})
+        if self.api_key:
+            data = await self.get("/configuration", ttl=24 * 3600)
+            self.available = data is not None
+        return self.available
+
+    async def close(self):
+        if self.client:
+            await self.client.aclose()
+
+    def _key(self, path, params):
+        raw = path + "?" + "&".join(f"{k}={params[k]}" for k in sorted(params))
+        return hashlib.sha1(raw.encode()).hexdigest()
+
+    async def get(self, path, ttl=config.CACHE_TTL_SECONDS, **params):
+        if not self.api_key or self.client is None:
+            return None
+        params = {k: v for k, v in params.items() if v is not None}
+        key = self._key(path, params)
+        if key in self._mem:
+            return self._mem[key]
+        f = self.cache_dir / f"{key}.json"
+        if f.exists() and time.time() - f.stat().st_mtime < ttl:
+            try:
+                data = json.loads(f.read_text(encoding="utf-8"))
+                self._mem[key] = data
+                return data
+            except Exception:
+                pass
+        async with self.sem:
+            for attempt in range(3):
+                try:
+                    r = await self.client.get(BASE + path, params={**params, "api_key": self.api_key})
+                    if r.status_code == 429:  # rate limited -> back off politely
+                        await asyncio.sleep(1.5 * (attempt + 1))
+                        continue
+                    if r.status_code != 200:
+                        return None
+                    data = r.json()
+                    f.write_text(json.dumps(data), encoding="utf-8")
+                    self._mem[key] = data
+                    return data
+                except (httpx.HTTPError, ValueError):
+                    await asyncio.sleep(0.5)
+            return None
+
+    # ------------------------------------------------------------------ helpers
+    async def details(self, tmdb_id, lang="en-US"):
+        return await self.get(
+            f"/movie/{tmdb_id}", language=lang,
+            append_to_response="credits,videos,watch/providers,external_ids,keywords,release_dates",
+            include_video_language=f"{lang.split('-')[0]},en,null",
+        )
+
+    async def light(self, tmdb_id, lang="en-US"):
+        """Smaller payload used for ranking (runtime, genres, imdb id)."""
+        return await self.get(f"/movie/{tmdb_id}", language=lang, append_to_response="external_ids,watch/providers")
+
+    async def recommendations(self, tmdb_id, lang="en-US"):
+        d = await self.get(f"/movie/{tmdb_id}/recommendations", language=lang, page=1)
+        return (d or {}).get("results", [])
+
+    async def similar(self, tmdb_id, lang="en-US"):
+        d = await self.get(f"/movie/{tmdb_id}/similar", language=lang, page=1)
+        return (d or {}).get("results", [])
+
+    async def discover(self, genre_ids, lang="en-US", page=1, min_votes=400, sort="vote_average.desc", **extra):
+        d = await self.get(
+            "/discover/movie", language=lang, page=page, sort_by=sort,
+            with_genres="|".join(str(g) for g in genre_ids) if genre_ids else None,
+            **{"vote_count.gte": min_votes, "include_adult": "false"}, **extra,
+        )
+        return (d or {}).get("results", [])
+
+    async def trending(self, lang="en-US"):
+        d = await self.get("/trending/movie/week", language=lang, ttl=6 * 3600)
+        return (d or {}).get("results", [])
+
+    async def search(self, query, year=None, lang="en-US"):
+        d = await self.get("/search/movie", query=query, language=lang, include_adult="false",
+                           primary_release_year=year)
+        res = (d or {}).get("results", [])
+        if not res and year:  # Letterboxd years sometimes differ by one from TMDB primary release
+            d = await self.get("/search/movie", query=query, language=lang, include_adult="false", year=year)
+            res = (d or {}).get("results", [])
+        return res
+
+    # ------------------------------------------------------------------ TV
+    async def tv_details(self, tv_id, lang="en-US"):
+        return await self.get(
+            f"/tv/{tv_id}", language=lang,
+            append_to_response="aggregate_credits,videos,watch/providers,external_ids,keywords,content_ratings",
+            include_video_language=f"{lang.split('-')[0]},en,null",
+        )
+
+    async def tv_light(self, tv_id, lang="en-US"):
+        return await self.get(f"/tv/{tv_id}", language=lang, append_to_response="external_ids,watch/providers")
+
+    async def tv_recommendations(self, tv_id, lang="en-US"):
+        d = await self.get(f"/tv/{tv_id}/recommendations", language=lang, page=1)
+        return (d or {}).get("results", [])
+
+    async def tv_discover(self, genre_ids, lang="en-US", page=1, min_votes=200, sort="vote_average.desc", **extra):
+        d = await self.get(
+            "/discover/tv", language=lang, page=page, sort_by=sort,
+            with_genres="|".join(str(g) for g in genre_ids) if genre_ids else None,
+            **{"vote_count.gte": min_votes}, **extra,
+        )
+        return (d or {}).get("results", [])
+
+    async def tv_trending(self, lang="en-US"):
+        d = await self.get("/trending/tv/week", language=lang, ttl=6 * 3600)
+        return (d or {}).get("results", [])
+
+    async def tv_search(self, query, lang="en-US"):
+        d = await self.get("/search/tv", query=query, language=lang, include_adult="false")
+        return (d or {}).get("results", [])
