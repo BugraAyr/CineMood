@@ -358,6 +358,33 @@ class Recommender:
         return out
 
     # =================================================================== scoring
+    def effective_rating(self, c):
+        """Most trustworthy 0–10 rating we have: IMDb (>=1000 votes) > TMDB (>=150 votes) > None.
+        New releases often have an inflated TMDB score from a handful of votes."""
+        im = self.imdb.get(c.get("imdb_id")) if c.get("imdb_id") else None
+        if im and im["votes"] >= 1000:
+            return im["rating"]
+        va = c.get("vote_average")
+        if not _nan(va) and va is not None and (c.get("vote_count") or 0) >= 150:
+            return float(va)
+        if im:
+            return im["rating"]
+        return None
+
+    def match_percent(self, finals, pool):
+        """Match % = how high the film ranks in the whole scored pool, capped by its real quality,
+        so a weak film can never show a 95% match."""
+        scores = np.array([c["score"] for c in pool])
+        out = []
+        for c in finals:
+            pct = float((scores <= c["score"]).mean()) if len(scores) else 1.0
+            m = 60 + 38 * pct
+            eff = self.effective_rating(c)
+            if eff is not None:
+                m = min(m, 72 if eff < 6.0 else 80 if eff < 6.5 else 88 if eff < 7.0 else 99)
+            out.append(int(round(m)))
+        return out
+
     def _score(self, cands, um: UserModel, ctx):
         e = self.e
         n = len(cands)
@@ -399,9 +426,12 @@ class Recommender:
             if um.median_year and c["year"]:
                 b *= 1 - 0.12 * min(1, abs(c["year"] - um.median_year) / 30)
             in_wl = c["tmdb_id"] in um.watchlist or "watchlist" in c["sources"]
-            va = c["vote_average"] if not _nan(c["vote_average"]) else None
-            if not in_wl and va is not None and va < 6.0 and (c["vote_count"] or 0) >= 50:
-                b *= 0.6                                  # poorly rated films sink
+            eff = self.effective_rating(c)
+            if not in_wl and eff is not None:              # poorly rated films sink (IMDb preferred over thin TMDB votes)
+                if eff < 6.0:
+                    b *= 0.35
+                elif eff < 6.5:
+                    b *= 0.7
             if set(c["genres"] or []) and set(c["genres"]) <= {"Music", "Documentary"}:
                 b *= 0.75                                 # concert films / docs only when they really fit
             mult, ctx_reasons = e.context.score(ctx, c["genres"], c["runtime"], c["year"])
@@ -573,14 +603,20 @@ class Recommender:
                     c["countries"] = [x["iso_3166_1"] for x in d.get("production_countries", [])] or c.get("countries")
             self._score(best, um, ctx)
         best = [c for c in best if f.check(c, strict=self.tmdb.available)]
+        # hard floor: clearly weak films are dropped (watchlist excepted) unless that empties the list
+        ok = [c for c in best if (self.effective_rating(c) or 7) >= 5.8 or "watchlist" in c["sources"]
+              or c["tmdb_id"] in um.watchlist]
+        if len(ok) >= n:
+            best = ok
+        if f.min_rating:
+            best = [c for c in best if (self.effective_rating(c) or c["vote_average"] or 0) >= f.min_rating]
         best = self._mood_gate(best, ctx, n)
         final = self._mmr(best, n)
 
         # ---- 4) localised enrichment
         items = await asyncio.gather(*(self._card(c, lang, region) for c in final))
-        top_score = max((c["score"] for c in final), default=1) or 1
-        for it, c in zip(items, final):
-            it["match"] = int(round(62 + 36 * (c["score"] / top_score)))
+        for it, m in zip(items, self.match_percent(final, best)):
+            it["match"] = m
         return {"items": items, "context": ctx, "user": self._user_summary(um)}
 
     def _user_summary(self, um):
@@ -721,7 +757,8 @@ class Recommender:
                 if c["tmdb_id"] == tmdb_id:
                     continue
                 c["sim"] = float((e.vectorize(c["genres"], c["overview"]) @ v.T).toarray()[0, 0]) + 0.15
-                pool.setdefault(c["tmdb_id"], c)["sim"] = max(pool[c["tmdb_id"]].get("sim", 0), c["sim"])
+                cur = pool.setdefault(c["tmdb_id"], c)
+                cur["sim"] = max(cur.get("sim", 0), c["sim"])
         cands = [c for c in pool.values() if c["tmdb_id"] not in um.watched]
         if not cands:
             return []

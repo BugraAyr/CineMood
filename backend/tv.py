@@ -343,11 +343,23 @@ class TVRecommender:
         best = Recommender._mood_gate(best, ctx, n)
         final = Recommender._mmr(best, n)
         items = await asyncio.gather(*(self._card(c, lang, region) for c in final))
-        top = max((c["score"] for c in final), default=1) or 1
+        scores = np.array([c["score"] for c in best])
         for it, c in zip(items, final):
-            it["match"] = int(round(62 + 36 * c["score"] / top))
+            m = 60 + 38 * float((scores <= c["score"]).mean())
+            eff = self._eff(c, it)
+            if eff is not None:
+                m = min(m, 72 if eff < 6.0 else 80 if eff < 6.5 else 88 if eff < 7.0 else 99)
+            it["match"] = int(round(m))
         return {"items": items, "context": ctx,
                 "user": {"kind": um["kind"], "name": um["name"], "shows": len(um["watched"])}}
+
+    def _eff(self, c, card=None):
+        im = (card or {}).get("imdb")
+        if im and im.get("votes", 0) >= 500:
+            return im["rating"]
+        if c.get("vote_average") and (c.get("vote_count") or 0) >= 100:
+            return float(c["vote_average"])
+        return im["rating"] if im else None
 
     def _score(self, cands, um, ctx):
         V = sparse.vstack([self.e.vectorize(c["genres"], c["overview"]) for c in cands]).tocsr()
@@ -368,6 +380,9 @@ class TVRecommender:
             if c["tmdb_id"] in um["watchlist"] or "watchlist" in c["sources"]:
                 b += 0.15
                 reasons.append(("watchlist", None))
+            va = c.get("vote_average") or 0
+            if (c.get("vote_count") or 0) >= 100 and va < 6.5 and "watchlist" not in c["sources"]:
+                b *= 0.4 if va < 6.0 else 0.75
             mult, ctx_reasons = self.e.context.score(ctx, c["genres"], None, c["year"])
             ep = c.get("episode_runtime")
             if ep:
