@@ -39,6 +39,7 @@ async def lifespan(app: FastAPI):
     imdb.start_background()
     state["rec"] = Recommender(engine, tmdb, imdb, OMDb())
     state["tv"] = TVRecommender(engine, tmdb, imdb)
+    state["rec"].tv = state["tv"]
     state["tmdb"] = tmdb
     state["imdb"] = imdb
     print("✅ Ready → http://127.0.0.1:8000")

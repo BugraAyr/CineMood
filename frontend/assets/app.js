@@ -429,6 +429,7 @@
   }
   function setProfile(p) {
     S.profile = p; S.profileId = p.id; store.set("profile", p.id); S.results = null;
+    if (p.tv_profile_id && !S.tvProfileId) { S.tvProfileId = p.tv_profile_id; store.set("tvProfile", p.tv_profile_id); S.tvProfile = null; S.tvResults = null; }
     route();
   }
 

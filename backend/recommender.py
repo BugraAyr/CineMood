@@ -82,9 +82,57 @@ class Recommender:
     async def resolve_profile(self, p):
         entries = list(p["films"].values()) + list(p["watchlist"].values())
         await asyncio.gather(*(self._resolve_entry(f) for f in entries))
+        await self._sync_tv_entries(p)
         lb.save_profile(p)
         self.profiles[p["id"]] = p
         return p
+
+    async def _sync_tv_entries(self, p):
+        """Letterboxd also lists TV miniseries (Squid Game, The Queen's Gambit…). They are not movies, so the
+        movie search finds nothing; look them up as TV shows and copy them into the series profile instead."""
+        if not self.tmdb.available:
+            return
+        from . import tv as tvmod
+        todo = [(f, False) for f in p["films"].values() if not f.get("tmdb_id") and not f.get("tv_checked")]
+        todo += [(f, True) for f in p["watchlist"].values() if not f.get("tmdb_id") and not f.get("tv_checked")]
+        if not todo:
+            return
+
+        async def find(f):
+            res = await self.tmdb.tv_search(f["title"])
+            yr = str(f.get("year") or "")
+            pick = next((r for r in res if yr and (r.get("first_air_date") or "")[:4] in (yr, str(int(yr) - 1) if yr else "")), None)
+            return pick or (res[0] if res and lb.norm_title(res[0].get("name", "")) == lb.norm_title(f["title"]) else None)
+
+        found = await asyncio.gather(*(find(f) for f, _ in todo))
+        tp = tvmod.load_profile(p["id"]) or {"id": p["id"], "username": None, "display_name": p.get("display_name") or p["id"],
+                                              "shows": {}, "watchlist": {}, "sources": []}
+        n = 0
+        for (f, is_wl), show in zip(todo, found):
+            f["tv_checked"] = True
+            if not show:
+                continue
+            f["tv_id"] = show["id"]
+            key = str(show["id"])
+            if is_wl:
+                tp["watchlist"].setdefault(key, {"tmdb_id": show["id"], "title": show.get("name"), "source": "letterboxd"})
+            else:
+                cur = tp["shows"].get(key, {"tmdb_id": show["id"], "title": show.get("name")})
+                if f.get("rating") and cur.get("source") != "local":
+                    cur["rating"] = f["rating"]
+                cur.setdefault("watched_date", f.get("watched_date"))
+                cur.setdefault("source", "letterboxd")
+                tp["shows"][key] = cur
+            n += 1
+        if n:
+            if "letterboxd" not in tp["sources"]:
+                tp["sources"].append("letterboxd")
+            tv_rec = getattr(self, "tv", None)
+            if tv_rec is not None:
+                await tv_rec._resolve(tp)       # fetches show metadata + saves
+            else:
+                tvmod.save_profile(tp)
+            p["tv_profile_id"] = p["id"]
 
     async def connect_letterboxd(self, username):
         username = username.strip().lstrip("@")
@@ -774,6 +822,13 @@ class Recommender:
         for k, c in enumerate(cands):
             c["score"] = 0.55 * sim[k] + 0.25 * qual[k] + 0.20 * pers[k]
             c["reasons"] = []
+        good = [c for c in cands if (self.effective_rating(c) or 7) >= 6.0]
+        if len(good) >= n:
+            cands = good
+        for c in cands:
+            eff = self.effective_rating(c)
+            if eff is not None and eff < 6.5:
+                c["score"] *= 0.7
         best = sorted(cands, key=lambda c: -c["score"])[:n]
         return await asyncio.gather(*(self._card(c, lang, region) for c in best))
 
@@ -823,6 +878,7 @@ class Recommender:
         decades = Counter((f["year"] // 10) * 10 for f in films if f["year"])
         return {
             "id": p["id"], "username": p.get("username"), "display_name": p.get("display_name"),
+            "tv_profile_id": p.get("tv_profile_id"),
             "sources": p.get("sources", []), "updated": p.get("updated"),
             "stats": {
                 "films": len(films), "rated": len(rated), "liked": sum(1 for f in films if f["liked"]),
