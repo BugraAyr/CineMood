@@ -436,7 +436,7 @@
   let recTimer, recSeq = 0;
   function autoRecommend() { recommend(); }
   function recommend(scroll) {
-    clearTimeout(recTimer); S._shown = []; S.seed = null;
+    clearTimeout(recTimer); S._shown = []; S.seed = null; S._round = 0;
     recTimer = setTimeout(() => doRecommend(scroll), 150);
   }
   async function doRecommend(scroll, extraExclude) {
@@ -447,7 +447,7 @@
     const n = now(); const tv = S.mode === "tv";
     try {
       const w = S.useWeather && S.weather ? { weather_kind: S.weather.kind, weather_temp: S.weather.temp } : {};
-      const common = { ...S.filters, ...w, discovery: S.discovery, seed: S.seed, mood: S.mood, strategy: S.strategy, device: S.device, companion: S.companion, ...n, n: 19,
+      const common = { ...S.filters, ...w, discovery: S.discovery, seed: S.seed, round: S._round || 0, mood: S.mood, strategy: S.strategy, device: S.device, companion: S.companion, ...n, n: 19,
         lang: S.lang, region: S.region, exclude: [...S.hidden, ...(extraExclude || [])], only_new: S.onlyNew };
       const res = tv
         ? await api("/api/tv/recommend", { method: "POST", body: JSON.stringify({ ...common, profile_id: S.tvProfileId }) })
@@ -455,6 +455,12 @@
             ml_user_id: S.profileId ? null : S.mlUser, partner_id: S.profileId && S.partner ? S.partner.id : null }) });
       if (seq !== recSeq) return;
       if (res.offline) { box.innerHTML = `<div class="empty">⚠ ${T().offline}</div>`; return; }
+      if (!res.items.length && extraExclude && extraExclude.length) {
+        // every matching title has been shown: start a fresh shuffle instead of an empty page
+        S._shown = []; S._round = 0; S.seed = Math.floor(Math.random() * 2e9) + 1;
+        toast("🔁 " + T().all_seen);
+        return doRecommend(false);
+      }
       if (tv) S.tvResults = res; else S.results = res;
       renderResults(res);
     } catch (e) { if (seq === recSeq) box.innerHTML = `<div class="empty">${errMsg(e)}</div>`; }
@@ -491,7 +497,7 @@
   function renderResults(res) {
     const box = $("#results"); if (!box) return;
     const t = T(); const items = res.items || [];
-    if (!items.length) { box.innerHTML = `<div class="empty">${t.no_results}</div>`; return; }
+    if (!items.length) { box.innerHTML = `<div class="empty">${t.no_results}<br><small style="color:var(--dim)">${t.loosen}</small></div>`; return; }
     const [f, ...rest] = items;
     const reasons = (f.reasons || []).map(reasonText).filter(Boolean);
     const moodLbl = t.moods[res.context.effective_mood]?.[0] || "";
@@ -526,6 +532,7 @@
     const reroll = () => {
       S._shown = [...new Set([...(S._shown || []), ...items.map(i => i.tmdb_id)])].slice(-300);
       S.seed = Math.floor(Math.random() * 2e9) + 1;
+      S._round = (S._round || 0) + 1;
       doRecommend(true, S._shown);
     };
     $("#btnMore").onclick = reroll; $("#btnReroll").onclick = reroll;

@@ -92,8 +92,8 @@ class TMDB:
         """Smaller payload used for ranking (runtime, genres, imdb id)."""
         return await self.get(f"/movie/{tmdb_id}", language=lang, append_to_response="external_ids,watch/providers")
 
-    async def recommendations(self, tmdb_id, lang="en-US"):
-        d = await self.get(f"/movie/{tmdb_id}/recommendations", language=lang, page=1)
+    async def recommendations(self, tmdb_id, lang="en-US", page=1):
+        d = await self.get(f"/movie/{tmdb_id}/recommendations", language=lang, page=page)
         return (d or {}).get("results", [])
 
     async def similar(self, tmdb_id, lang="en-US"):

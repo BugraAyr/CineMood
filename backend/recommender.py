@@ -368,23 +368,31 @@ class Recommender:
             c["seeds"].append(seed)
         return c
 
-    async def _external_candidates(self, um: UserModel, ctx, lang, f: Filters):
+    async def _external_candidates(self, um: UserModel, ctx, lang, f: Filters, rnd=0):
+        """rnd = how many times "recommend different" was pressed: each round digs into deeper TMDB pages,
+        so the pool never runs dry while already-shown films are being excluded."""
         if not self.tmdb.available:
             return []
         tasks, meta = [], []
-        seeds = [x for x in um.films if x["weight"] > 0][:8]
+        seeds = [x for x in um.films if x["weight"] > 0]
+        seeds = (seeds[8 * rnd:8 * rnd + 8] or seeds[:8]) if rnd else seeds[:8]   # other favourites as seeds
         for x in seeds:
-            tasks.append(self.tmdb.recommendations(x["tmdb_id"]))
+            tasks.append(self.tmdb.recommendations(x["tmdb_id"], page=1 + (rnd % 2)))
             meta.append(("tmdb_rec", x["title"]))
         src_genres = f.genres or ctx["boost"]
         gids = [GENRE_NAME_TO_ID[g] for g in src_genres if g in GENRE_NAME_TO_ID][:4]
         extra = f.tmdb_params()
         if f.exclude_genres:
             extra["without_genres"] = ",".join(str(GENRE_NAME_TO_ID[g]) for g in f.exclude_genres if g in GENRE_NAME_TO_ID)
-        mv = 20 if f.runtime_mode == "short" else (25 if f.countries else (100 if f.providers else 400))
-        narrow = f.runtime_mode == "short" or f.countries or f.providers
-        for page in ((1, 2, 3, 4, 5) if narrow else (1, 2, 3)):
+        mv = 20 if f.runtime_mode == "short" else (25 if f.countries else (100 if (f.providers or f.active) else 300))
+        k = 5 if (f.active or ctx["boost"]) else 3
+        # every "recommend different" round digs deeper but KEEPS the earlier pages (cached), so titles that were
+        # on page 1 but not shown yet are never lost; capped at 15 pages
+        for page in range(1, min(k * (rnd + 1), 15) + 1):
             tasks.append(self.tmdb.discover(gids, page=page, min_votes=mv, **extra))
+            meta.append(("discover", None))
+        for page in range(1, min(2 * (rnd + 1), 8) + 1):  # popularity order = a different slice of the same filters
+            tasks.append(self.tmdb.discover(gids, page=page, min_votes=mv, sort="popularity.desc", **extra))
             meta.append(("discover", None))
         if ctx.get("discovery") == "gems":
             for page in (1, 2):
@@ -436,11 +444,12 @@ class Recommender:
         va = c.get("vote_average")
         if not _nan(va) and va is not None and (c.get("vote_count") or 0) >= 150:
             return float(va)
+        thin_tmdb = float(va) if (not _nan(va) and va is not None and (c.get("vote_count") or 0) >= 20) else None
+        if im and thin_tmdb is not None:
+            return min(im["rating"], thin_tmdb)   # two weak signals that disagree -> be conservative
         if im:
             return im["rating"]
-        if not _nan(va) and va is not None and (c.get("vote_count") or 0) >= 20:
-            return float(va)          # few votes, but a clearly low score is still a warning sign
-        return None
+        return thin_tmdb              # few votes, but a clearly low score is still a warning sign
 
     def match_percent(self, finals, pool):
         """Match % = how high the film ranks in the whole scored pool, capped by its real quality,
@@ -584,7 +593,7 @@ class Recommender:
     async def recommend(self, profile_id=None, ml_user_id=None, mood="normal", strategy="match", device="desktop",
                         companion="alone", hour=20, weekday=6, month=1, n=20, lang="en-US", region="TR",
                         exclude=(), filters: Filters = None, partner_id=None, weather=None,
-                        discovery="balanced", seed=None):
+                        discovery="balanced", seed=None, round_=0):
         e = self.e
         f = filters or Filters()
         f.region = region
@@ -592,6 +601,7 @@ class Recommender:
         ctx = e.context.build(mood, strategy, device, companion, hour, weekday, month, weather)
         ctx["discovery"], ctx["seed"] = discovery, seed
         excl = set(int(x) for x in exclude) | um.watched
+        rnd = max(0, min(int(round_ or 0), 10))           # "recommend different" round
 
         # ---- 1) catalog pool (vectorised pre-ranking)
         cat = e.catalog
@@ -632,11 +642,11 @@ class Recommender:
             m, _ = e.context.score(ctx, c["genres"], c["runtime"], c["year"])
             c["_pre"] = m * pre[np.where(idx == i)[0][0]]
             pool[c["tmdb_id"]] = c
-        pool = dict(sorted(pool.items(), key=lambda kv: -kv[1]["_pre"])[:160])
+        pool = dict(sorted(pool.items(), key=lambda kv: -kv[1]["_pre"])[:(300 if (f.active or rnd) else 160)])
 
         # ---- 2) live TMDB pool  (short films / small countries / one service have far fewer votes)
         min_votes = 10 if (f.runtime_mode == "short" or f.countries or f.providers) else 50
-        for c in await self._external_candidates(um, ctx, lang, f):
+        for c in await self._external_candidates(um, ctx, lang, f, rnd):
             if c["tmdb_id"] in excl or not f.check(c):
                 continue
             # items from unfiltered sources (seed recommendations, trending) with unknown runtime / country

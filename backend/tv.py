@@ -281,7 +281,7 @@ class TVRecommender:
 
     async def recommend(self, profile_id=None, mood="normal", strategy="match", device="tv", companion="alone",
                         hour=20, weekday=6, month=1, n=20, lang="en-US", region="TR", exclude=(), filters: Filters = None,
-                        weather=None, discovery="balanced", seed=None):
+                        weather=None, discovery="balanced", seed=None, round_=0):
         f = filters or Filters()
         f.region = region
         if not self.tmdb.available:
@@ -297,15 +297,20 @@ class TVRecommender:
         for fl in [x for x in um["films"] if x["weight"] > 0][:8]:
             tasks.append(self.tmdb.tv_recommendations(fl["tmdb_id"]))
             meta.append(("tmdb_rec", fl["title"]))
-        for page in (1, 2, 3):
+        rnd = max(0, min(int(round_ or 0), 10))
+        for page in range(1, min(4 * (rnd + 1), 15) + 1):  # deeper pages on every round, earlier pages kept
             tasks.append(self.tmdb.tv_discover(gids, page=page, min_votes=mv, without_genres="10763,10767,10764,10766", **extra))
+            meta.append(("discover", None))
+        for page in range(1, min(2 * (rnd + 1), 8) + 1):
+            tasks.append(self.tmdb.tv_discover(gids, page=page, min_votes=mv, sort="popularity.desc",
+                                               without_genres="10763,10767,10764,10766", **extra))
             meta.append(("discover", None))
         # TMDB has no Romance / Horror / Thriller genre for TV -> use keywords for those moods
         kw_genres = [g for g in (f.genres or ctx["boost"]) if g in KEYWORD_GENRES]
         for g in kw_genres[:2]:
             kids = await self.tmdb.keyword_ids(*KEYWORD_GENRES[g][:2])
             if kids:
-                for page in (1, 2):
+                for page in range(1, min(2 * (rnd + 1), 8) + 1):
                     tasks.append(self.tmdb.tv_discover([], page=page, min_votes=max(20, mv // 2), sort="vote_average.desc",
                                                        with_keywords="|".join(map(str, kids)),
                                                        without_genres="10763,10767,10764,10766,16" if g != "Romance" else "10763,10767,10764,10766",

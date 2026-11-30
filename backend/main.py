@@ -52,6 +52,16 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], all
 
 
 @app.middleware("http")
+async def no_stale_assets(request, call_next):
+    """Browsers heuristically cache files without Cache-Control and may keep an old app.js after an update."""
+    response = await call_next(request)
+    p = request.url.path
+    if p.startswith("/assets/") or p in ("/sw.js", "/manifest.webmanifest"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
+@app.middleware("http")
 async def password_gate(request, call_next):
     """Optional shared password (APP_PASSWORD) for internet-hosted instances. Only the JSON API is gated."""
     import hmac
@@ -115,6 +125,7 @@ class RecommendRequest(BaseModel):
     weather_temp: Optional[float] = None
     discovery: str = Field("balanced", pattern="^(popular|balanced|gems)$")
     seed: Optional[int] = Field(None, ge=0, le=2**31)
+    round: int = Field(0, ge=0, le=50)       # how many times "recommend different" was pressed
 
     def weather(self):
         return {"kind": self.weather_kind, "temp": self.weather_temp} if self.weather_kind else None
@@ -157,6 +168,7 @@ class TVRecommendRequest(BaseModel):
     weather_temp: Optional[float] = None
     discovery: str = Field("balanced", pattern="^(popular|balanced|gems)$")
     seed: Optional[int] = Field(None, ge=0, le=2**31)
+    round: int = Field(0, ge=0, le=50)       # how many times "recommend different" was pressed
 
     def weather(self):
         return {"kind": self.weather_kind, "temp": self.weather_temp} if self.weather_kind else None
@@ -234,7 +246,8 @@ async def recommend(req: RecommendRequest):
         profile_id=req.profile_id, ml_user_id=req.ml_user_id, mood=req.mood, strategy=req.strategy,
         device=req.device, companion=req.companion, hour=req.hour, weekday=req.weekday, month=req.month,
         n=req.n, lang=lang_code(req.lang), region=req.region.upper(), exclude=req.exclude, filters=req.filters(),
-        partner_id=req.partner_id, weather=req.weather(), discovery=req.discovery, seed=req.seed)
+        partner_id=req.partner_id, weather=req.weather(), discovery=req.discovery, seed=req.seed,
+        round_=req.round)
 
 
 class LogMovieRequest(BaseModel):
@@ -382,7 +395,7 @@ async def tv_recommend(req: TVRecommendRequest):
         profile_id=req.profile_id, mood=req.mood, strategy=req.strategy, device=req.device, companion=req.companion,
         hour=req.hour, weekday=req.weekday, month=req.month, n=req.n, lang=lang_code(req.lang),
         region=req.region.upper(), exclude=req.exclude, filters=req.filters(),
-        weather=req.weather(), discovery=req.discovery, seed=req.seed)
+        weather=req.weather(), discovery=req.discovery, seed=req.seed, round_=req.round)
 
 
 @app.get("/api/tv/{tv_id}")
@@ -419,4 +432,10 @@ async def sw():
 
 @app.get("/{path:path}")
 async def spa(path: str):
-    return FileResponse(config.FRONTEND_DIR / "index.html")
+    # cache-busting: asset URLs carry the files' modification time, so a browser never keeps running an old app.js
+    from fastapi.responses import HTMLResponse
+    html = (config.FRONTEND_DIR / "index.html").read_text(encoding="utf-8")
+    for name in ("styles.css", "app.js", "i18n.js"):
+        f = config.FRONTEND_DIR / "assets" / name
+        html = html.replace(f"/assets/{name}", f"/assets/{name}?v={int(f.stat().st_mtime)}")
+    return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
