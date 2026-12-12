@@ -23,7 +23,7 @@ import scipy.sparse.linalg  # noqa: F401
 
 from . import config
 from . import serializd
-from .context import mood_keyword_hit, mood_keyword_ids
+from .context import genre_share, mood_keyword_hit, mood_keyword_ids, taste_genre_factor
 from .engine import pct_rank, weighted_rating
 from .filters import Filters, provider_ids
 from .tmdb import img
@@ -266,6 +266,20 @@ class TVRecommender:
             t = sparse.csr_matrix(np.asarray(sparse.vstack(vecs).T @ np.array(ws)).reshape(1, -1))
             n = sparse.linalg.norm(t)
             um["taste"] = t / n if n > 0 else None
+        # how often each genre appears in what you watch: TV history, or your Letterboxd films if that is small
+        gl = [movie_genres((s.get("meta") or {}).get("genres") or []) for s in p["shows"].values()]
+        share = genre_share(gl)
+        if not share:
+            try:
+                from . import letterboxd as lb
+                from .context import normalize_genres
+                lp = lb.load_profile(pid)
+                if lp:
+                    share = genre_share([normalize_genres((f.get("meta") or {}).get("genres") or [])
+                                         for f in lp.get("films", {}).values()])
+            except Exception:
+                share = {}
+        um["genre_share"] = share
         um["films"].sort(key=lambda f: -f["weight"])
         return um
 
@@ -404,6 +418,8 @@ class TVRecommender:
         self._score(best, um, ctx)
         from .recommender import Recommender
         best = Recommender._mood_gate(best, ctx, n)
+        if not f.only_watchlist:
+            best = Recommender._cap_watchlist(best, n, lambda c: "watchlist" in c["sources"])
         final = Recommender._mmr(best, n)
         items = await asyncio.gather(*(self._card(c, lang, region) for c in final))
         scores = np.array([c["score"] for c in best])
@@ -472,6 +488,7 @@ class TVRecommender:
             final = b * mult
             if c["tmdb_id"] in ctx.get("recent", ()):
                 final *= 0.6
+            final *= taste_genre_factor(um.get("genre_share"), c["genres"], ctx.get("chosen_genres", ()))
             mood = ctx.get("effective_mood")
             if mood_keyword_ids(mood):
                 if c.get("mood_kw") or mood_keyword_hit(mood, c.get("kw")):

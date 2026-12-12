@@ -11,8 +11,8 @@ from scipy import sparse
 import scipy.sparse.linalg  # noqa: F401
 
 from . import letterboxd as lb
-from .context import (BAD_PRIMARY, GENRE_NAME_TO_ID, TMDB_GENRE_IDS, mood_fit, mood_keyword_hit, mood_keyword_ids,
-                      normalize_genres)
+from .context import (BAD_PRIMARY, GENRE_NAME_TO_ID, TMDB_GENRE_IDS, genre_share, mood_fit, mood_keyword_hit,
+                      mood_keyword_ids, normalize_genres, taste_genre_factor)
 from .engine import Engine, pct_rank, weighted_rating
 from .filters import Filters, provider_ids
 from .tmdb import TMDB, img
@@ -28,7 +28,9 @@ def _year(date_str):
 def apply_genre_override(ctx, f):
     """Genres picked in the filter are what the user explicitly wants: they replace the mood's genre rule
     (picking "Drama" while the mood is "Funny" must give dramas, not comedies). The mood still tunes the ranking."""
+    ctx["chosen_genres"] = list(f.genres or [])
     if f.genres:
+        ctx["mood_core"] = [g for g in ctx["boost"] if g not in f.genres]   # the mood still counts, as a tie-breaker
         ctx["boost"] = list(f.genres)
         ctx["extra"] = []
         ctx["avoid"] = [a for a in ctx["avoid"] if a not in f.genres]
@@ -56,6 +58,7 @@ class UserModel:
         self.cf_vec = None
         self.n_cf = 0
         self.median_year = None
+        self.genre_share = {}      # genre -> share of the user's history (empty if too small)
 
     @property
     def has_profile(self):
@@ -341,6 +344,11 @@ class Recommender:
             um.cf_vec = e.fold_in(ml_pairs)
             um.n_cf = len(ml_pairs)
         um.median_year = int(np.median(years)) if years else None
+        gl = []
+        for f in entries:
+            row = e.row_by_tmdb(int(f["tmdb_id"]))
+            gl.append(list(row["genre_list"]) if row is not None else normalize_genres((f.get("meta") or {}).get("genres") or []))
+        um.genre_share = genre_share(gl)
         um.films.sort(key=lambda f: -f["weight"])
         return um
 
@@ -432,6 +440,15 @@ class Recommender:
                 tasks.append(self.tmdb.discover(gids, page=page, min_votes=150,
                                                 **{**extra, "vote_count.lte": 2500, "vote_average.gte": max(7.0, f.min_rating or 0)}))
                 meta.append(("discover", None))
+        if f.genres and ctx.get("mood_core"):
+            # genre filter + mood: also fetch films that are BOTH (e.g. Drama AND Comedy = comedy-dramas)
+            both = [GENRE_NAME_TO_ID[g] for g in f.genres if g in GENRE_NAME_TO_ID][:2]
+            for mg in ctx["mood_core"][:2]:
+                if mg in GENRE_NAME_TO_ID and both:
+                    for page in range(1, min(2 * (rnd + 1), 8) + 1):
+                        tasks.append(self.tmdb.discover(both + [GENRE_NAME_TO_ID[mg]], page=page, min_votes=max(10, mv // 2),
+                                                        genres_and=True, **extra))
+                        meta.append(("discover", None))
         kids = mood_keyword_ids(ctx.get("effective_mood"))
         if kids:
             # films that really deliver the mood: genre + "feel" keywords (grief / slapstick / haunted house ...)
@@ -553,6 +570,7 @@ class Recommender:
                 b *= 0.75                                 # concert films / docs only when they really fit
             mult, ctx_reasons = e.context.score(ctx, c["genres"], c["runtime"], c["year"])
             final = b * mult
+            final *= taste_genre_factor(getattr(um, "genre_share", None), c["genres"], ctx.get("chosen_genres", ()))
             mood = ctx.get("effective_mood")
             if mood_keyword_ids(mood):   # keywords show the film really delivers the mood (e.g. "sad" = makes you cry)
                 if c.get("mood_kw") or mood_keyword_hit(mood, c.get("kw")):
@@ -615,12 +633,36 @@ class Recommender:
              and not set(c["genres"]) & avoid],
             [c for c in cands if mood_fit(ctx, c["genres"]) > 0],
         ]
+        mc = set(ctx.get("mood_core") or []) if ctx.get("genre_override") else set()
+        if mc:
+            # genre filter + mood: films that fit both come first (Drama + funny -> comedy-dramas)
+            t = tiers[0] if len(tiers[0]) >= n else tiers[1]
+            both = [c for c in t if set(c["genres"] or []) & mc]
+            if len(both) >= n:
+                return both
+            if len(both) >= max(3, n // 3):
+                rest = sorted([c for c in t if c not in both], key=lambda c: -c["score"])[: n - len(both)]
+                return both + rest
         for t in tiers[:2]:
             if len(t) >= n:
                 return t
         # never pad with films whose main genre contradicts the mood (e.g. a drama for "funny"):
         # a shorter list is better than a wrong one
         return tiers[1]
+
+    @staticmethod
+    def _cap_watchlist(cands, n, in_wl, share=0.4):
+        """A big watchlist must not fill the whole list (same films every time): at most ~40 % of the
+        results come from it, unless there are not enough other films."""
+        cap = max(2, int(round(n * share)))
+        ranked = sorted(cands, key=lambda c: -c["score"])
+        wl = [c for c in ranked if in_wl(c)]
+        other = [c for c in ranked if not in_wl(c)]
+        if len(other) + cap >= n:
+            keep = wl[:cap] + other
+        else:
+            keep = wl[:n - len(other)] + other
+        return sorted(keep, key=lambda c: -c["score"])
 
     @staticmethod
     def _mmr(cands, n, lam=0.8):
@@ -769,6 +811,8 @@ class Recommender:
         if f.min_rating:
             best = [c for c in best if (self.effective_rating(c) or c["vote_average"] or 0) >= f.min_rating]
         best = self._mood_gate(best, ctx, n)
+        if not f.only_watchlist:
+            best = self._cap_watchlist(best, n, lambda c: c["tmdb_id"] in um.watchlist or "watchlist" in c["sources"])
         final = self._mmr(best, n)
 
         # ---- 4) localised enrichment

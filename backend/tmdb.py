@@ -100,10 +100,10 @@ class TMDB:
         d = await self.get(f"/movie/{tmdb_id}/similar", language=lang, page=1)
         return (d or {}).get("results", [])
 
-    async def discover(self, genre_ids, lang="en-US", page=1, min_votes=400, sort="vote_average.desc", **extra):
+    async def discover(self, genre_ids, lang="en-US", page=1, min_votes=400, sort="vote_average.desc", genres_and=False, **extra):
         d = await self.get(
             "/discover/movie", language=lang, page=page, sort_by=sort,
-            with_genres="|".join(str(g) for g in genre_ids) if genre_ids else None,
+            with_genres=("," if genres_and else "|").join(str(g) for g in genre_ids) if genre_ids else None,
             **{"vote_count.gte": min_votes, "include_adult": "false"}, **extra,
         )
         return (d or {}).get("results", [])
