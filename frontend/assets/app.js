@@ -278,7 +278,7 @@
         <span style="flex:1"></span>${n ? `<button class="btn btn-ghost" id="fClear" style="padding:6px 12px">${t.clear}</button>` : ""}</summary>
       <div class="f-grid">
         <div class="f-block"><label>${t.max_runtime}</label><div class="seg" data-fseg="runtime_mode">${Object.entries(lengths).map(([k, v]) =>
-          `<button data-v="${k}" class="${f.runtime_mode === k ? "on" : ""}">${v}</button>`).join("")}</div></div>
+          `<button data-v="${k}" class="${f.runtime_mode === k ? "on" : ""}" title="${k === "short" ? (S.lang === "tr" ? "40 dakikadan kısa" : "under 40 minutes") : ""}">${v}</button>`).join("")}</div></div>
         <div class="f-block"><label>${t.f_years}</label><div class="row-mini">${yearSel("year_from", t.from)} – ${yearSel("year_to", t.to)}</div></div>
         <div class="f-block"><label>${t.f_rating}</label><div class="seg" data-fseg="min_rating">${[[null, t.any], [6, "6+"], [7, "7+"], [7.5, "7.5+"], [8, "8+"]].map(([v, l]) =>
           `<button data-v="${v}" class="${String(f.min_rating) === String(v) ? "on" : ""}">${l}</button>`).join("")}</div></div>
