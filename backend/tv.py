@@ -310,6 +310,11 @@ class TVRecommender:
         excl = set(int(x) for x in exclude) | um["watched"]
         gids = list(dict.fromkeys(MOVIE_TO_TV_ID[g] for g in (f.genres or ctx["boost"]) if g in MOVIE_TO_TV_ID))[:4]
         extra = f.tmdb_params(tv=True)
+        # anime / cartoons only if you actually watch them (or picked Animation) - otherwise they flood the
+        # highest-rated TV lists
+        share = um.get("genre_share") or {}
+        no_anim = bool(share) and share.get("Animation", 0) < 0.03 and "Animation" not in (f.genres or [])
+        WG = "10763,10767,10764,10766" + (",16" if no_anim else "")
         mv = 40 if f.countries else 200
         tasks, meta = [], []
         for fl in [x for x in um["films"] if x["weight"] > 0][:8]:
@@ -317,11 +322,11 @@ class TVRecommender:
             meta.append(("tmdb_rec", fl["title"]))
         rnd = max(0, min(int(round_ or 0), 10))
         for page in range(1, min(4 * (rnd + 1), 15) + 1):  # deeper pages on every round, earlier pages kept
-            tasks.append(self.tmdb.tv_discover(gids, page=page, min_votes=mv, without_genres="10763,10767,10764,10766", **extra))
+            tasks.append(self.tmdb.tv_discover(gids, page=page, min_votes=mv, without_genres=WG, **extra))
             meta.append(("discover", None))
         for page in range(1, min(2 * (rnd + 1), 8) + 1):
             tasks.append(self.tmdb.tv_discover(gids, page=page, min_votes=mv, sort="popularity.desc",
-                                               without_genres="10763,10767,10764,10766", **extra))
+                                               without_genres=WG, **extra))
             meta.append(("discover", None))
         # TMDB has no Romance / Horror / Thriller genre for TV -> use keywords for those moods
         kw_genres = [g for g in (f.genres or ctx["boost"]) if g in KEYWORD_GENRES]
@@ -331,7 +336,7 @@ class TVRecommender:
                 for page in range(1, min(2 * (rnd + 1), 8) + 1):
                     tasks.append(self.tmdb.tv_discover([], page=page, min_votes=max(20, mv // 2), sort="vote_average.desc",
                                                        with_keywords="|".join(map(str, kids)),
-                                                       without_genres="10763,10767,10764,10766,16" if g != "Romance" else "10763,10767,10764,10766",
+                                                       without_genres="10763,10767,10764,10766,16" if g != "Romance" else WG,
                                                        **extra))
                     meta.append((f"kw:{g}", None))
         kids = mood_keyword_ids(ctx.get("effective_mood"))
@@ -339,11 +344,11 @@ class TVRecommender:
             for page in range(1, min(2 * (rnd + 1), 8) + 1):
                 tasks.append(self.tmdb.tv_discover(gids if f.genres else [], page=page, min_votes=max(20, mv // 2),
                                                    with_keywords="|".join(map(str, kids)),
-                                                   without_genres="10763,10767,10764,10766", **extra))
+                                                   without_genres=WG, **extra))
                 meta.append(("moodkw", None))
         recent = {"first_air_date.gte": "2020-01-01", **extra}
         tasks.append(self.tmdb.tv_discover(gids, sort="popularity.desc", min_votes=max(20, mv // 2),
-                                           without_genres="10763,10767,10764,10766", **recent))
+                                           without_genres=WG, **recent))
         meta.append(("discover", None))
         if not f.active:
             tasks.append(self.tmdb.tv_trending())
@@ -497,6 +502,12 @@ class TVRecommender:
                     reasons.insert(0, c_r)
                 else:
                     final *= 0.8 if mood == "sad" else 0.92
+            # TMDB lumps "Sci-Fi & Fantasy" together: fantasy romances (K-dramas etc.) are not "thought-provoking"
+            if mood == "thoughtful":
+                if "Fantasy" in c["genres"]:
+                    final *= 0.6
+                if "Romance" in c["genres"]:
+                    final *= 0.7
             if ctx.get("effective_mood") == "scared" and "Horror" in c["genres"]:
                 final *= 1.4                     # "scare me": real horror before crime thrillers
             if ctx.get("discovery") == "gems":
