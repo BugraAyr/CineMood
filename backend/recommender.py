@@ -11,7 +11,8 @@ from scipy import sparse
 import scipy.sparse.linalg  # noqa: F401
 
 from . import letterboxd as lb
-from .context import BAD_PRIMARY, GENRE_NAME_TO_ID, TMDB_GENRE_IDS, mood_fit, normalize_genres
+from .context import (BAD_PRIMARY, GENRE_NAME_TO_ID, TMDB_GENRE_IDS, mood_fit, mood_keyword_hit, mood_keyword_ids,
+                      normalize_genres)
 from .engine import Engine, pct_rank, weighted_rating
 from .filters import Filters, provider_ids
 from .tmdb import TMDB, img
@@ -352,7 +353,8 @@ class Recommender:
                 "poster_path": row["poster_path"] if isinstance(row["poster_path"], str) else None,
                 "backdrop_path": None, "vote_average": row["vote_average"], "vote_count": row["vote_count"],
                 "popularity": row["popularity"], "imdb_id": row["imdb"], "sources": {"catalog"}, "seeds": [],
-                "countries": row["countries"], "lang": row["original_language"]}
+                "countries": row["countries"], "lang": row["original_language"],
+                "kw": row["kw"]}
 
     def _cand_from_tmdb(self, r, source, seed=None):
         row = self.e.row_by_tmdb(r["id"])
@@ -430,6 +432,17 @@ class Recommender:
                 tasks.append(self.tmdb.discover(gids, page=page, min_votes=150,
                                                 **{**extra, "vote_count.lte": 2500, "vote_average.gte": max(7.0, f.min_rating or 0)}))
                 meta.append(("discover", None))
+        kids = mood_keyword_ids(ctx.get("effective_mood"))
+        if kids:
+            # films that really deliver the mood: genre + "feel" keywords (grief / slapstick / haunted house ...)
+            kgids = gids if f.genres else ([GENRE_NAME_TO_ID["Drama"]] if ctx["effective_mood"] == "sad" else gids)
+            kw = {**extra, "with_keywords": "|".join(str(x) for x in kids)}
+            for page in range(1, min(3 * (rnd + 1), 12) + 1):
+                tasks.append(self.tmdb.discover(kgids, page=page, min_votes=max(10, mv // 2), **kw))
+                meta.append(("moodkw", None))
+            for page in range(1, min(2 * (rnd + 1), 6) + 1):
+                tasks.append(self.tmdb.discover(kgids, page=page, min_votes=max(10, mv // 2), sort="popularity.desc", **kw))
+                meta.append(("moodkw", None))
         recent = dict(extra)
         recent.setdefault("primary_release_date.gte", "2019-01-01")
         tasks.append(self.tmdb.discover(gids, sort="popularity.desc", min_votes=max(10, mv // 2), **recent))
@@ -443,7 +456,10 @@ class Recommender:
             for r in res or []:
                 if r.get("adult"):
                     continue
-                c = self._cand_from_tmdb(r, src, seed)
+                c = self._cand_from_tmdb(r, "discover" if src == "moodkw" else src, seed)
+                if src == "moodkw":
+                    c["mood_kw"] = True
+                    src = "discover"
                 if src == "discover":
                     c["filter_ok"] = True      # TMDB already applied runtime / country / provider filters to this query
                 if src == "discover" and f.providers:
@@ -537,6 +553,13 @@ class Recommender:
                 b *= 0.75                                 # concert films / docs only when they really fit
             mult, ctx_reasons = e.context.score(ctx, c["genres"], c["runtime"], c["year"])
             final = b * mult
+            mood = ctx.get("effective_mood")
+            if mood_keyword_ids(mood):   # keywords show the film really delivers the mood (e.g. "sad" = makes you cry)
+                if c.get("mood_kw") or mood_keyword_hit(mood, c.get("kw")):
+                    final *= 1.5 if mood == "sad" else 1.3
+                    ctx_reasons = [("tearjerker", None) if mood == "sad" else ("mood_kw", mood)] + ctx_reasons
+                else:
+                    final *= 0.8 if mood == "sad" else 0.92
             if c["tmdb_id"] in ctx.get("recent", ()):
                 final *= 0.6           # seen in the last few lists -> make room for something new
             if sim_dis[k] > 0.7:       # the 30 % most similar to dismissed films lose up to 35 %
@@ -676,6 +699,8 @@ class Recommender:
             c = self._cand_from_row(i, cat.loc[i])
             m, _ = e.context.score(ctx, c["genres"], c["runtime"], c["year"])
             c["_pre"] = m * pre[np.where(idx == i)[0][0]]
+            if mood_keyword_hit(ctx.get("effective_mood"), c.get("kw")):
+                c["_pre"] *= 1.4
             pool[c["tmdb_id"]] = c
         pool = dict(sorted(pool.items(), key=lambda kv: -kv[1]["_pre"])[:(300 if (f.active or rnd) else 160)])
 
@@ -692,6 +717,7 @@ class Recommender:
             if c["tmdb_id"] in pool:
                 pool[c["tmdb_id"]]["sources"] |= c["sources"]
                 pool[c["tmdb_id"]]["seeds"] += c["seeds"]
+                pool[c["tmdb_id"]]["mood_kw"] = pool[c["tmdb_id"]].get("mood_kw") or c.get("mood_kw", False)
                 for k in ("poster_path", "backdrop_path"):
                     pool[c["tmdb_id"]][k] = pool[c["tmdb_id"]][k] or c[k]
             elif (c["vote_count"] or 0) >= min_votes or "watchlist" in c["sources"]:
@@ -723,6 +749,9 @@ class Recommender:
                     if not c["genres"]:
                         c["genres"] = [g["name"] for g in d.get("genres", [])]
                     c["countries"] = [x["iso_3166_1"] for x in d.get("production_countries", [])] or c.get("countries")
+                    kws = [k["name"] for k in (d.get("keywords") or {}).get("keywords", [])]
+                    if kws:
+                        c["kw"] = kws
         if self.tmdb.available and um.has_profile:
             # favourite directors: credits of the strongest candidates vs. directors of the films you rated highest
             await self._user_directors(um)

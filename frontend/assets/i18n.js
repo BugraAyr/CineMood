@@ -55,7 +55,7 @@ window.I18N = {
     results_title: "Senin için seçtiklerimiz", results_for: "için öneriler",
     match: "uyum", trailer: "Fragman", details: "Detaylar", hide: "İlgilenmiyorum", more: "Daha fazla öner",
     reasons: {
-      because: v => `“${v}” sevdiğin için`, director: v => `Sevdiğin yönetmen: ${v}`, watchlist: () => "Watchlist'inde", tmdb_rec: v => `“${v}” izleyenler de sevdi`,
+      because: v => `“${v}” sevdiğin için`, tearjerker: () => "Ağlatan film – mendilleri hazırla", mood_kw: v => ({ funny: "Kahkaha garantili", happy: "İçini ısıtacak", romantic: "Gerçek bir aşk hikâyesi", excited: "Nefes kesen aksiyon", scared: "Gerçekten korkutucu", relaxed: "Kafa dinlendirmelik", thoughtful: "Üzerine düşündürecek", nostalgic: "Nostalji dolu", stressed: "Stres attıracak", bored: "Sürprizli, merak ettiren", angry: "İntikam / adalet hikâyesi", adventurous: "Tam bir macera" })[v] || "Moduna çok uygun", director: v => `Sevdiğin yönetmen: ${v}`, watchlist: () => "Watchlist'inde", tmdb_rec: v => `“${v}” izleyenler de sevdi`,
       cf: v => `Benzer zevktekiler beğendi (tahmin ★${v})`, mood: v => `Moduna uygun: ${v.map(gName).join(", ")}`,
       device: v => `Ekranına uygun: ${v} dk`, weather: v => `${({ rainy: "Yağmurlu", snowy: "Karlı", stormy: "Fırtınalı", foggy: "Sisli", sunny: "Güneşli" })[v] || ""} havaya uygun`, gem: () => "Gizli hazine", episode: v => `Kısa bölümler: ${v} dk`, acclaimed: () => "Eleştirmenlerin favorisi", trending: () => "Bu hafta trend",
     },
@@ -140,7 +140,7 @@ window.I18N = {
     results_title: "Picked for you", results_for: "recommendations",
     match: "match", trailer: "Trailer", details: "Details", hide: "Not interested", more: "Recommend more",
     reasons: {
-      because: v => `Because you liked “${v}”`, director: v => `A director you love: ${v}`, watchlist: () => "On your watchlist", tmdb_rec: v => `Fans of “${v}” loved it`,
+      because: v => `Because you liked “${v}”`, tearjerker: () => "A real tearjerker – get the tissues", mood_kw: v => ({ funny: "Guaranteed laughs", happy: "A real feel-good", romantic: "A true love story", excited: "Breathless action", scared: "Genuinely scary", relaxed: "Easy, cosy watch", thoughtful: "Will make you think", nostalgic: "Full of nostalgia", stressed: "Pure stress relief", bored: "Twisty and gripping", angry: "Revenge / justice story", adventurous: "A real adventure" })[v] || "Spot-on for your mood", director: v => `A director you love: ${v}`, watchlist: () => "On your watchlist", tmdb_rec: v => `Fans of “${v}” loved it`,
       cf: v => `Similar viewers rated it highly (pred. ★${v})`, mood: v => `Fits your mood: ${v.map(gName).join(", ")}`,
       device: v => `Fits your screen: ${v} min`, weather: v => `Perfect for ${({ rainy: "a rainy", snowy: "a snowy", stormy: "a stormy", foggy: "a foggy", sunny: "a sunny" })[v] || "this"} day`, gem: () => "Hidden gem", episode: v => `Bite-sized episodes: ${v} min`, acclaimed: () => "Critically acclaimed", trending: () => "Trending this week",
     },

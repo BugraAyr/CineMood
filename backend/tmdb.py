@@ -90,7 +90,7 @@ class TMDB:
 
     async def light(self, tmdb_id, lang="en-US"):
         """Smaller payload used for ranking (runtime, genres, imdb id)."""
-        return await self.get(f"/movie/{tmdb_id}", language=lang, append_to_response="external_ids,watch/providers")
+        return await self.get(f"/movie/{tmdb_id}", language=lang, append_to_response="external_ids,watch/providers,keywords")
 
     async def recommendations(self, tmdb_id, lang="en-US", page=1):
         d = await self.get(f"/movie/{tmdb_id}/recommendations", language=lang, page=page)

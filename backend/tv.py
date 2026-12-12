@@ -23,6 +23,7 @@ import scipy.sparse.linalg  # noqa: F401
 
 from . import config
 from . import serializd
+from .context import mood_keyword_hit, mood_keyword_ids
 from .engine import pct_rank, weighted_rating
 from .filters import Filters, provider_ids
 from .tmdb import img
@@ -319,6 +320,13 @@ class TVRecommender:
                                                        without_genres="10763,10767,10764,10766,16" if g != "Romance" else "10763,10767,10764,10766",
                                                        **extra))
                     meta.append((f"kw:{g}", None))
+        kids = mood_keyword_ids(ctx.get("effective_mood"))
+        if kids:      # shows that really deliver the mood ("feel" keywords: grief, slapstick, haunted house ...)
+            for page in range(1, min(2 * (rnd + 1), 8) + 1):
+                tasks.append(self.tmdb.tv_discover(gids if f.genres else [], page=page, min_votes=max(20, mv // 2),
+                                                   with_keywords="|".join(map(str, kids)),
+                                                   without_genres="10763,10767,10764,10766", **extra))
+                meta.append(("moodkw", None))
         recent = {"first_air_date.gte": "2020-01-01", **extra}
         tasks.append(self.tmdb.tv_discover(gids, sort="popularity.desc", min_votes=max(20, mv // 2),
                                            without_genres="10763,10767,10764,10766", **recent))
@@ -338,9 +346,13 @@ class TVRecommender:
                     continue
                 if set(r.get("genre_ids") or []) & {10763, 10767, 10764, 10766}:
                     continue
-                if f.runtime_mode == "short" and src not in ("discover",) and not src.startswith("kw:"):
+                if f.runtime_mode == "short" and src not in ("discover", "moodkw") and not src.startswith("kw:"):
                     continue          # unknown episode length from unfiltered sources
-                c = self._cand(r, src.split(":")[0] if src.startswith("kw:") else src, seed)
+                c = self._cand(r, "discover" if src == "moodkw" else (src.split(":")[0] if src.startswith("kw:") else src), seed)
+                if src == "moodkw":
+                    c["mood_kw"] = True
+                    if f.providers:
+                        c["provider_ids"] = list(f.providers)
                 if src.startswith("kw:"):
                     c["sources"] = {"discover"}
                     if src[3:] not in c["genres"]:
@@ -354,6 +366,7 @@ class TVRecommender:
                 if c["tmdb_id"] in pool:
                     pool[c["tmdb_id"]]["sources"] |= c["sources"]
                     pool[c["tmdb_id"]]["seeds"] += c["seeds"]
+                    pool[c["tmdb_id"]]["mood_kw"] = pool[c["tmdb_id"]].get("mood_kw") or c.get("mood_kw", False)
                 else:
                     pool[c["tmdb_id"]] = c
         wl = [t for t in um["watchlist"] - excl]
@@ -380,6 +393,7 @@ class TVRecommender:
                 c["provider_ids"] = provider_ids(d, region)
                 c["imdb_id"] = (d.get("external_ids") or {}).get("imdb_id")
                 kws = {k["name"].lower().strip() for k in (d.get("keywords") or {}).get("results", [])}
+                c["kw"] = list(kws)
                 for g, words in KEYWORD_GENRES.items():
                     if g not in c["genres"] and kws & set(words):
                         c["genres"] = c["genres"] + [g]
@@ -458,6 +472,14 @@ class TVRecommender:
             final = b * mult
             if c["tmdb_id"] in ctx.get("recent", ()):
                 final *= 0.6
+            mood = ctx.get("effective_mood")
+            if mood_keyword_ids(mood):
+                if c.get("mood_kw") or mood_keyword_hit(mood, c.get("kw")):
+                    final *= 1.5 if mood == "sad" else 1.3
+                    c_r = ("tearjerker", None) if mood == "sad" else ("mood_kw", mood)
+                    reasons.insert(0, c_r)
+                else:
+                    final *= 0.8 if mood == "sad" else 0.92
             if ctx.get("effective_mood") == "scared" and "Horror" in c["genres"]:
                 final *= 1.4                     # "scare me": real horror before crime thrillers
             if ctx.get("discovery") == "gems":
