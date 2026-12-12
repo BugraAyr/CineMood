@@ -17,7 +17,7 @@
     maxRuntime: store.get("maxRuntime", null),
     onlyNew: false,
     hidden: store.get("hidden", []),
-    filters: Object.assign({ runtime_mode: "any", genres: [], exclude_genres: [], countries: [], year_from: null, year_to: null, min_rating: null, providers: [] }, store.get("filters", {})),
+    filters: Object.assign({ runtime_mode: "any", genres: [], exclude_genres: [], countries: [], year_from: null, year_to: null, min_rating: null, providers: [], only_watchlist: false }, store.get("filters", {})),
     weather: null, city: store.get("city", "İstanbul"), useWeather: store.get("useWeather", true),
     discovery: store.get("discovery", "balanced"), seed: null,
     filtersOpen: false, partner: store.get("partner", null), providerList: {},
@@ -264,7 +264,7 @@
   function activeFilterCount() {
     const f = S.filters;
     return (f.runtime_mode !== "any" ? 1 : 0) + f.genres.length + f.exclude_genres.length + f.countries.length +
-      (f.year_from ? 1 : 0) + (f.year_to ? 1 : 0) + (f.min_rating ? 1 : 0) + (f.providers.length ? 1 : 0);
+      (f.year_from ? 1 : 0) + (f.year_to ? 1 : 0) + (f.min_rating ? 1 : 0) + (f.providers.length ? 1 : 0) + (f.only_watchlist ? 1 : 0);
   }
   function filterPanel(tv) {
     const t = T(), f = S.filters, n = activeFilterCount();
@@ -286,6 +286,8 @@
       <div class="f-block"><label>${t.f_genres} <small>${t.f_genres_hint}</small></label><div class="chips">${ALL_GENRES.map(g => {
         const st = f.genres.includes(g) ? "inc" : f.exclude_genres.includes(g) ? "exc" : "";
         return `<button class="fchip ${st}" data-genre="${g}">${st === "inc" ? "✓ " : st === "exc" ? "⊘ " : ""}${esc(gName(g))}</button>`; }).join("")}</div></div>
+      <div class="f-block"><label class="toggle" style="text-transform:none;letter-spacing:0;font-size:14px;color:var(--text)">
+        <input type="checkbox" id="fOnlyWl" ${f.only_watchlist ? "checked" : ""}><span></span>🔖 ${t.only_wl}</label></div>
       <div class="f-block"><label>📺 ${t.f_providers} <small>${t.f_providers_hint} · ${S.region}</small></label><div class="chips" id="provChips">${providerChips()}</div></div>
       <div class="f-block"><label>${t.f_countries}</label><div class="chips">${COUNTRIES.map(c =>
         `<button class="fchip ${f.countries.includes(c) ? "inc" : ""}" data-country="${c}">${flag(c)} ${esc(t.countries[c] || c)}</button>`).join("")}</div></div>
@@ -295,8 +297,9 @@
     const list = S.providerList[S.region];
     if (!list) { loadProviders(); return `<span class="chip small">…</span>`; }
     if (!list.length) return `<span style="color:var(--dim);font-size:13px">—</span>`;
-    return list.slice(0, 24).map(p => `<button class="fchip prov-chip ${S.filters.providers.includes(p.id) ? "inc" : ""}" data-prov="${p.id}">
-      ${p.logo ? `<img src="${p.logo}" alt="">` : ""}${esc(p.name)}</button>`).join("");
+    return list.map(p => { const ids = p.ids || [p.id]; const on = ids.some(i => S.filters.providers.includes(i));
+      return `<button class="fchip prov-chip ${on ? "inc" : ""}" data-prov="${ids.join(",")}">
+      ${p.logo ? `<img src="${p.logo}" alt="">` : ""}${esc(p.name)}</button>`; }).join("");
   }
   async function loadProviders() {
     if (S._provLoading) return; S._provLoading = true;
@@ -306,8 +309,9 @@
   }
   function bindProviderChips() {
     document.querySelectorAll("[data-prov]").forEach(b => b.onclick = () => {
-      const id = +b.dataset.prov, f = S.filters;
-      f.providers = f.providers.includes(id) ? f.providers.filter(x => x !== id) : [...f.providers, id]; saveFilters();
+      const ids = b.dataset.prov.split(",").map(Number), f = S.filters;   // one chip = all variants of a service
+      const on = ids.some(i => f.providers.includes(i));
+      f.providers = on ? f.providers.filter(x => !ids.includes(x)) : [...new Set([...f.providers, ...ids])]; saveFilters();
     });
   }
   function saveFilters(rerender = true) {
@@ -335,7 +339,8 @@
       f.countries = f.countries.includes(c) ? f.countries.filter(x => x !== c) : [...f.countries, c]; saveFilters();
     });
     bindProviderChips();
-    const cl = $("#fClear"); if (cl) cl.onclick = e => { e.preventDefault(); S.filters = { runtime_mode: "any", genres: [], exclude_genres: [], countries: [], year_from: null, year_to: null, min_rating: null, providers: [] }; saveFilters(); };
+    const ow = $("#fOnlyWl"); if (ow) ow.onchange = () => { S.filters.only_watchlist = ow.checked; saveFilters(); };
+    const cl = $("#fClear"); if (cl) cl.onclick = e => { e.preventDefault(); S.filters = { runtime_mode: "any", genres: [], exclude_genres: [], countries: [], year_from: null, year_to: null, min_rating: null, providers: [], only_watchlist: false }; saveFilters(); };
   }
 
   function bindDiscover() {
@@ -447,7 +452,7 @@
     const n = now(); const tv = S.mode === "tv";
     try {
       const w = S.useWeather && S.weather ? { weather_kind: S.weather.kind, weather_temp: S.weather.temp } : {};
-      const common = { ...S.filters, ...w, discovery: S.discovery, seed: S.seed, round: S._round || 0, mood: S.mood, strategy: S.strategy, device: S.device, companion: S.companion, ...n, n: 19,
+      const common = { ...S.filters, ...w, discovery: S.discovery, seed: S.seed, round: S._round || 0, disliked: (S.hidden || []).slice(-40), mood: S.mood, strategy: S.strategy, device: S.device, companion: S.companion, ...n, n: 19,
         lang: S.lang, region: S.region, exclude: [...S.hidden, ...(extraExclude || [])], only_new: S.onlyNew };
       const res = tv
         ? await api("/api/tv/recommend", { method: "POST", body: JSON.stringify({ ...common, profile_id: S.tvProfileId }) })
@@ -536,6 +541,11 @@
       doRecommend(true, S._shown);
     };
     $("#btnMore").onclick = reroll; $("#btnReroll").onclick = reroll;
+    S._reroll = reroll;
+    let fab = document.getElementById("fabReroll");
+    if (!fab) { fab = document.createElement("button"); fab.id = "fabReroll"; fab.className = "fab"; document.body.appendChild(fab);
+      fab.onclick = () => S._reroll && S._reroll(); }
+    fab.textContent = "🔄 " + t.reroll; fab.style.display = "";
   }
 
   // ------------------------------------------------------------------ modal / details
@@ -835,6 +845,7 @@
   // ------------------------------------------------------------------ router
   function route() {
     const [path, query] = (location.hash || "#/").split("?");
+    const fab = document.getElementById("fabReroll"); if (fab) fab.style.display = "none";
     renderShell();
     if (path === "#/profile") renderProfile();
     else if (path === "#/search") renderSearch();

@@ -24,6 +24,7 @@ class Filters:
     min_rating: Optional[float] = None
     max_runtime: Optional[int] = None    # legacy
     providers: List[int] = field(default_factory=list)   # "only on my streaming services"
+    only_watchlist: bool = False                          # pick only from my watchlist
     region: str = "TR"
 
     @property

@@ -368,6 +368,23 @@ class Recommender:
             c["seeds"].append(seed)
         return c
 
+    def _watchlist_candidates(self, um):
+        out = []
+        for tid, w in um.watchlist.items():
+            m = w.get("meta") or {}
+            row = self.e.row_by_tmdb(tid)
+            if row is not None:
+                c = self._cand_from_row(row.name, row)
+            else:
+                c = {"tmdb_id": tid, "row": None, "title": m.get("title") or w["title"], "year": m.get("year") or w.get("year"),
+                     "genres": normalize_genres(m.get("genres") or []), "overview": m.get("overview") or "",
+                     "runtime": m.get("runtime"), "poster_path": m.get("poster_path"), "backdrop_path": None,
+                     "vote_average": m.get("vote_average"), "vote_count": 500, "popularity": 10, "imdb_id": None,
+                     "sources": set(), "seeds": []}
+            c["sources"].add("watchlist")
+            out.append(c)
+        return out
+
     async def _external_candidates(self, um: UserModel, ctx, lang, f: Filters, rnd=0):
         """rnd = how many times "recommend different" was pressed: each round digs into deeper TMDB pages,
         so the pool never runs dry while already-shown films are being excluded."""
@@ -376,9 +393,13 @@ class Recommender:
         tasks, meta = [], []
         seeds = [x for x in um.films if x["weight"] > 0]
         seeds = (seeds[8 * rnd:8 * rnd + 8] or seeds[:8]) if rnd else seeds[:8]   # other favourites as seeds
+        if f.only_watchlist:
+            seeds = []
         for x in seeds:
             tasks.append(self.tmdb.recommendations(x["tmdb_id"], page=1 + (rnd % 2)))
             meta.append(("tmdb_rec", x["title"]))
+        if f.only_watchlist:
+            return self._watchlist_candidates(um)
         src_genres = f.genres or ctx["boost"]
         gids = [GENRE_NAME_TO_ID[g] for g in src_genres if g in GENRE_NAME_TO_ID][:4]
         extra = f.tmdb_params()
@@ -418,20 +439,7 @@ class Recommender:
                 if src == "discover" and f.providers:
                     c["provider_ids"] = list(f.providers)   # discover already filtered by these services in this region
                 out.append(c)
-        # watchlist entries are always candidates
-        for tid, w in um.watchlist.items():
-            m = w.get("meta") or {}
-            row = self.e.row_by_tmdb(tid)
-            if row is not None:
-                c = self._cand_from_row(row.name, row)
-            else:
-                c = {"tmdb_id": tid, "row": None, "title": m.get("title") or w["title"], "year": m.get("year") or w.get("year"),
-                     "genres": normalize_genres(m.get("genres") or []), "overview": m.get("overview") or "",
-                     "runtime": m.get("runtime"), "poster_path": m.get("poster_path"), "backdrop_path": None,
-                     "vote_average": m.get("vote_average"), "vote_count": 500, "popularity": 10, "imdb_id": None,
-                     "sources": set(), "seeds": []}
-            c["sources"].add("watchlist")
-            out.append(c)
+        out += self._watchlist_candidates(um)
         return out
 
     # =================================================================== scoring
@@ -496,6 +504,9 @@ class Recommender:
 
         pos = [f for f in um.films[:60] if f["weight"] > 0][:40]
         sim_pos = np.asarray((V @ sparse.vstack([f["vec"] for f in pos]).T).todense()) if pos else None
+        # "not interested" feedback: films very similar to the ones you dismissed sink
+        dis = getattr(um, "dislike", None)
+        sim_dis = pct_rank(np.asarray((V @ dis.T).todense()).ravel()) if dis is not None else np.zeros(n)
         finals, reasons_all = [], []
         for k, c in enumerate(cands):
             reasons = []
@@ -516,6 +527,8 @@ class Recommender:
                 b *= 0.75                                 # concert films / docs only when they really fit
             mult, ctx_reasons = e.context.score(ctx, c["genres"], c["runtime"], c["year"])
             final = b * mult
+            if sim_dis[k] > 0.7:       # the 30 % most similar to dismissed films lose up to 35 %
+                final *= 1 - 0.35 * (sim_dis[k] - 0.7) / 0.3
             disc = ctx.get("discovery", "balanced")
             if disc == "gems":          # hidden gems: well rated but not mainstream
                 final *= 1.2 - 0.7 * pop[k]
@@ -535,6 +548,11 @@ class Recommender:
             if not np.isnan(cf_raw[k]) and cf[k] > 0.8 and cf_raw[k] >= 3.8:
                 reasons.append(("cf", round(float(cf_raw[k]), 1)))
             reasons += ctx_reasons
+            dirs = getattr(um, "directors", None) or {}
+            hit = max(((dirs[d], d) for d in c.get("directors") or [] if d in dirs), default=None)
+            if hit:
+                final *= 1 + 0.2 * hit[0]
+                reasons.insert(0, ("director", hit[1]))
             if quality[k] > 0.9:
                 reasons.append(("acclaimed", None))
             if "trending" in c["sources"]:
@@ -593,7 +611,7 @@ class Recommender:
     async def recommend(self, profile_id=None, ml_user_id=None, mood="normal", strategy="match", device="desktop",
                         companion="alone", hour=20, weekday=6, month=1, n=20, lang="en-US", region="TR",
                         exclude=(), filters: Filters = None, partner_id=None, weather=None,
-                        discovery="balanced", seed=None, round_=0):
+                        discovery="balanced", seed=None, round_=0, disliked=()):
         e = self.e
         f = filters or Filters()
         f.region = region
@@ -605,7 +623,10 @@ class Recommender:
 
         # ---- 1) catalog pool (vectorised pre-ranking)
         cat = e.catalog
-        mask = (~cat["tmdbId"].isin(excl)) & (cat["vote_count"].fillna(0) >= 30)
+        if f.only_watchlist:
+            mask = cat["tmdbId"].isin(list(um.watchlist)) & ~cat["tmdbId"].isin(excl)
+        else:
+            mask = (~cat["tmdbId"].isin(excl)) & (cat["vote_count"].fillna(0) >= 30)
         if f.active:
             if not hasattr(self, "_cat_records"):
                 self._cat_records = [{"genres": g, "year": None if _nan(y) else int(y), "vote_average": v,
@@ -651,7 +672,7 @@ class Recommender:
                 continue
             # items from unfiltered sources (seed recommendations, trending) with unknown runtime / country
             # would crowd out the filtered discover results -> skip them when such a filter is active
-            if not c.get("filter_ok") and c["row"] is None and (
+            if not c.get("filter_ok") and c["row"] is None and "watchlist" not in c["sources"] and (
                     (f.runtime_mode != "any" and c["runtime"] is None) or (f.countries and not c.get("countries"))):
                 continue
             if c["tmdb_id"] in pool:
@@ -671,6 +692,7 @@ class Recommender:
             return {"items": [], "context": ctx, "user": self._user_summary(um)}
 
         # ---- 3) score, fetch runtimes for the best external ones, re-score
+        um.dislike = await self._dislike_vector(disliked)
         self._score(cands, um, ctx)
         best = sorted(cands, key=lambda c: -c["score"])[:(250 if f.providers or f.countries else 120)]
         need = [c for c in best if c["runtime"] is None or c["imdb_id"] is None or (f.countries and not c.get("countries"))
@@ -687,9 +709,17 @@ class Recommender:
                     if not c["genres"]:
                         c["genres"] = [g["name"] for g in d.get("genres", [])]
                     c["countries"] = [x["iso_3166_1"] for x in d.get("production_countries", [])] or c.get("countries")
+        if self.tmdb.available and um.has_profile:
+            # favourite directors: credits of the strongest candidates vs. directors of the films you rated highest
+            await self._user_directors(um)
+            if um.directors:
+                top = sorted(best, key=lambda c: -c["score"])[:80]
+                credits = await asyncio.gather(*(self.tmdb.get(f"/movie/{c['tmdb_id']}/credits") for c in top))
+                for c, cr in zip(top, credits):
+                    c["directors"] = [x["name"] for x in (cr or {}).get("crew", []) if x.get("job") == "Director"]
+        if self.tmdb.available:
             self._score(best, um, ctx)
         best = [c for c in best if f.check(c, strict=self.tmdb.available)]
-        # hard floor: clearly weak films are dropped (watchlist excepted) unless that empties the list
         # hard floor: clearly weak films are never shown (watchlist excepted) - fewer results beat bad ones
         best = [c for c in best if (self.effective_rating(c) or 7) >= 6.0 or "watchlist" in c["sources"]
                 or c["tmdb_id"] in um.watchlist]
@@ -703,6 +733,46 @@ class Recommender:
         for it, m in zip(items, self.match_percent(final, best)):
             it["match"] = m
         return {"items": items, "context": ctx, "user": self._user_summary(um)}
+
+    async def _user_directors(self, um):
+        """Directors of the films the user rated highest (needs >=2 loved films or one 5-star)."""
+        if getattr(um, "directors", None) is not None:
+            return
+        um.directors = {}
+        loved = [f for f in um.films if f["weight"] >= 0.6 and f.get("tmdb_id")][:70]
+        if not loved:
+            return
+        credits = await asyncio.gather(*(self.tmdb.get(f"/movie/{f['tmdb_id']}/credits") for f in loved))
+        score, count = {}, {}
+        for f, cr in zip(loved, credits):
+            for x in (cr or {}).get("crew", []):
+                if x.get("job") == "Director":
+                    score[x["name"]] = score.get(x["name"], 0) + f["weight"]
+                    count[x["name"]] = count.get(x["name"], 0) + 1
+        keep = {d: v for d, v in score.items() if count[d] >= 2 or v >= 1.2}
+        top = max(keep.values(), default=1)
+        um.directors = {d: v / top for d, v in keep.items()}
+
+    async def _dislike_vector(self, disliked):
+        """Centroid of the films the user marked "not interested" (last 40)."""
+        vecs = []
+        ids = [int(x) for x in list(disliked)[-40:]]
+        ext = []
+        for tid in ids:
+            row = self.e.row_by_tmdb(tid)
+            if row is not None:
+                vecs.append(self.e.X[int(row.name)])
+            elif self.tmdb.available:
+                ext.append(tid)
+        if ext:
+            for d in await asyncio.gather(*(self.tmdb.light(t) for t in ext)):
+                if d:
+                    vecs.append(self.e.vectorize([g["name"] for g in d.get("genres", [])], d.get("overview")))
+        if not vecs:
+            return None
+        t = sparse.csr_matrix(np.asarray(sparse.vstack(vecs).mean(axis=0)))
+        nrm = sparse.linalg.norm(t)
+        return t / nrm if nrm > 0 else None
 
     def _user_summary(self, um):
         return {"kind": um.kind, "name": um.name, "films": len(um.watched), "watchlist": len(um.watchlist),

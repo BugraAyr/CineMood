@@ -10,7 +10,9 @@ izlediğin cihazı ve kiminle izlediğini birlikte değerlendirir.
 - **Serializd bağlantısı (diziler)** — herkese açık profil (günlük, izlenenler, watchlist) + uygulama içinden dizi puanlama
 - **13 ruh hâli**, "moduma eşlik et / modumu değiştir" stratejisi
 - **Bağlam**: gün dilimi, hafta içi/sonu, mevsim, **anlık hava durumu** (Open-Meteo, konum ya da şehir), cihaz (telefon/tablet/PC/TV), kiminle
-- **Keşif modu**: Popüler / Dengeli / Gizli hazineler; **"Farklı öner"** butonu her seferinde gösterilenleri dışlayıp yeni bir karışım getirir
+- **Keşif modu**: Popüler / Dengeli / Gizli hazineler; **"Farklı öner"** butonu (sağ altta hep görünür) her seferinde gösterilenleri dışlayıp yeni bir karışım getirir
+- **Platformlar**: Netflix, Amazon Prime Video, Disney+, HBO Max, tabii, beIN CONNECT, TOD, Exxen, GAİN, TV+, BluTV… (bölgede hangileri varsa; filmler ve diziler için)
+- **Sadece watchlist'imden öner**, sevdiğin yönetmenlerin filmleri öne çıkar, "İlgilenmiyorum" dediklerine benzeyenler geri düşer
 - **Filtreler**: süre (kısa film dahil), tür dahil/hariç, ülke, yıl aralığı, min. puan
 - **Detay ekranı**: fragman (YouTube), oyuncular, yönetmen, konu, türler, etiketler, TMDB / IMDb / MovieLens (+ ops. Rotten Tomatoes, Metacritic) puanları, **nereden izlenir** (abonelik/kirala/satın al – JustWatch verisi), sezonlar, sıradaki bölüm
 - **Açıklanabilir öneriler** ("Blade Runner'ı sevdiğin için", "Watchlist'inde", "Moduna uygun"…)
@@ -30,6 +32,10 @@ python run.py
 ```
 
 Tarayıcıda **http://127.0.0.1:8000** aç.
+
+### Kolay başlatma (Windows)
+- **`CineMood.bat`**'a çift tıkla: sunucu başlar, hazır olunca tarayıcı kendiliğinden açılır. Zaten açıksa sadece tarayıcıyı açar. Kapatmak için siyah pencereyi kapat.
+- **`Masaustu-Kisayolu-Olustur.bat`**'ı bir kez çalıştır: masaüstüne CineMood simgesi eklenir, sonra sadece ona çift tıklarsın.
 
 > `scikit-surprise` Windows'ta derleme hatası verirse: Visual C++ Build Tools kur
 > ya da `conda install -c conda-forge scikit-surprise`.

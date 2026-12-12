@@ -323,6 +323,10 @@ class TVRecommender:
         if not f.active:
             tasks.append(self.tmdb.tv_trending())
             meta.append(("trending", None))
+        if f.only_watchlist:              # pick only from my watchlist
+            for t in tasks:
+                t.close()                 # created but not needed
+            tasks, meta = [], []
         results = await asyncio.gather(*tasks)
         pool = {}
         for (src, seed), res in zip(meta, results):
@@ -349,11 +353,12 @@ class TVRecommender:
                     pool[c["tmdb_id"]]["seeds"] += c["seeds"]
                 else:
                     pool[c["tmdb_id"]] = c
-        for tid in um["watchlist"] - excl:
-            if tid not in pool:
-                d = await self.tmdb.get(f"/tv/{tid}", language="en-US")
-                if d:
-                    pool[tid] = self._cand(d, "watchlist")
+        wl = [t for t in um["watchlist"] - excl]
+        missing = [t for t in wl if t not in pool]
+        for tid, d in zip(missing, await asyncio.gather(*(self.tmdb.get(f"/tv/{t}", language="en-US") for t in missing))):
+            if d:
+                pool[tid] = self._cand(d, "watchlist")
+        for tid in wl:
             if tid in pool:
                 pool[tid]["sources"].add("watchlist")
         today_s = __import__("datetime").date.today().isoformat()

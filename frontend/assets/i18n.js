@@ -1,7 +1,7 @@
 // Bilingual UI strings (TR / EN)
 window.I18N = {
   tr: {
-    reroll: "Farklı öner", discovery: "Keşif", disc: { popular: "🔥 Popüler", balanced: "⚖️ Dengeli", gems: "💎 Gizli hazineler" },
+    reroll: "Farklı öner", only_wl: "Sadece watchlist'imden öner", discovery: "Keşif", disc: { popular: "🔥 Popüler", balanced: "⚖️ Dengeli", gems: "💎 Gizli hazineler" },
     weather_label: "Hava", weather_city_ph: "şehir", weather_use: "Havayı hesaba kat", weather_off: "Hava kapalı",
     wkinds: { sunny: "Güneşli", cloudy: "Bulutlu", rainy: "Yağmurlu", snowy: "Karlı", stormy: "Fırtınalı", foggy: "Sisli" },
     attribution_weather: "Hava durumu: Open-Meteo.com (CC BY 4.0).",
@@ -55,7 +55,7 @@ window.I18N = {
     results_title: "Senin için seçtiklerimiz", results_for: "için öneriler",
     match: "uyum", trailer: "Fragman", details: "Detaylar", hide: "İlgilenmiyorum", more: "Daha fazla öner",
     reasons: {
-      because: v => `“${v}” sevdiğin için`, watchlist: () => "Watchlist'inde", tmdb_rec: v => `“${v}” izleyenler de sevdi`,
+      because: v => `“${v}” sevdiğin için`, director: v => `Sevdiğin yönetmen: ${v}`, watchlist: () => "Watchlist'inde", tmdb_rec: v => `“${v}” izleyenler de sevdi`,
       cf: v => `Benzer zevktekiler beğendi (tahmin ★${v})`, mood: v => `Moduna uygun: ${v.map(gName).join(", ")}`,
       device: v => `Ekranına uygun: ${v} dk`, weather: v => `${({ rainy: "Yağmurlu", snowy: "Karlı", stormy: "Fırtınalı", foggy: "Sisli", sunny: "Güneşli" })[v] || ""} havaya uygun`, gem: () => "Gizli hazine", episode: v => `Kısa bölümler: ${v} dk`, acclaimed: () => "Eleştirmenlerin favorisi", trending: () => "Bu hafta trend",
     },
@@ -86,7 +86,7 @@ window.I18N = {
     personal: "Kişisel, ticari olmayan bir ders projesidir.",
   },
   en: {
-    reroll: "Recommend different", discovery: "Discovery", disc: { popular: "🔥 Popular", balanced: "⚖️ Balanced", gems: "💎 Hidden gems" },
+    reroll: "Recommend different", only_wl: "Only from my watchlist", discovery: "Discovery", disc: { popular: "🔥 Popular", balanced: "⚖️ Balanced", gems: "💎 Hidden gems" },
     weather_label: "Weather", weather_city_ph: "city", weather_use: "Use the weather", weather_off: "Weather off",
     wkinds: { sunny: "Sunny", cloudy: "Cloudy", rainy: "Rainy", snowy: "Snowy", stormy: "Stormy", foggy: "Foggy" },
     attribution_weather: "Weather data by Open-Meteo.com (CC BY 4.0).",
@@ -140,7 +140,7 @@ window.I18N = {
     results_title: "Picked for you", results_for: "recommendations",
     match: "match", trailer: "Trailer", details: "Details", hide: "Not interested", more: "Recommend more",
     reasons: {
-      because: v => `Because you liked “${v}”`, watchlist: () => "On your watchlist", tmdb_rec: v => `Fans of “${v}” loved it`,
+      because: v => `Because you liked “${v}”`, director: v => `A director you love: ${v}`, watchlist: () => "On your watchlist", tmdb_rec: v => `Fans of “${v}” loved it`,
       cf: v => `Similar viewers rated it highly (pred. ★${v})`, mood: v => `Fits your mood: ${v.map(gName).join(", ")}`,
       device: v => `Fits your screen: ${v} min`, weather: v => `Perfect for ${({ rainy: "a rainy", snowy: "a snowy", stormy: "a stormy", foggy: "a foggy", sunny: "a sunny" })[v] || "this"} day`, gem: () => "Hidden gem", episode: v => `Bite-sized episodes: ${v} min`, acclaimed: () => "Critically acclaimed", trending: () => "Trending this week",
     },

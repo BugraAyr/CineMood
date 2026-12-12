@@ -121,6 +121,8 @@ class RecommendRequest(BaseModel):
     year_to: Optional[int] = Field(None, ge=1900, le=2100)
     min_rating: Optional[float] = Field(None, ge=0, le=10)
     providers: List[int] = []
+    only_watchlist: bool = False
+    disliked: List[int] = []                 # "not interested" films -> similar ones are pushed down
     weather_kind: Optional[str] = Field(None, pattern="^(sunny|cloudy|rainy|snowy|stormy|foggy)$")
     weather_temp: Optional[float] = None
     discovery: str = Field("balanced", pattern="^(popular|balanced|gems)$")
@@ -135,7 +137,7 @@ class RecommendRequest(BaseModel):
                        countries=[c.upper() for c in self.countries],
                        year_from=self.year_from or (2015 if self.only_new else None), year_to=self.year_to,
                        min_rating=self.min_rating, max_runtime=getattr(self, "max_runtime", None),
-                       providers=self.providers, region=self.region.upper())
+                       providers=self.providers, region=self.region.upper(), only_watchlist=self.only_watchlist)
 
 
 class ConnectRequest(BaseModel):
@@ -164,6 +166,8 @@ class TVRecommendRequest(BaseModel):
     year_to: Optional[int] = Field(None, ge=1900, le=2100)
     min_rating: Optional[float] = Field(None, ge=0, le=10)
     providers: List[int] = []
+    only_watchlist: bool = False
+    disliked: List[int] = []                 # "not interested" films -> similar ones are pushed down
     weather_kind: Optional[str] = Field(None, pattern="^(sunny|cloudy|rainy|snowy|stormy|foggy)$")
     weather_temp: Optional[float] = None
     discovery: str = Field("balanced", pattern="^(popular|balanced|gems)$")
@@ -178,7 +182,7 @@ class TVRecommendRequest(BaseModel):
                        countries=[c.upper() for c in self.countries],
                        year_from=self.year_from or (2015 if self.only_new else None), year_to=self.year_to,
                        min_rating=self.min_rating, max_runtime=getattr(self, "max_runtime", None),
-                       providers=self.providers, region=self.region.upper())
+                       providers=self.providers, region=self.region.upper(), only_watchlist=self.only_watchlist)
 
 
 class LogShowRequest(BaseModel):
@@ -247,7 +251,7 @@ async def recommend(req: RecommendRequest):
         device=req.device, companion=req.companion, hour=req.hour, weekday=req.weekday, month=req.month,
         n=req.n, lang=lang_code(req.lang), region=req.region.upper(), exclude=req.exclude, filters=req.filters(),
         partner_id=req.partner_id, weather=req.weather(), discovery=req.discovery, seed=req.seed,
-        round_=req.round)
+        round_=req.round, disliked=req.disliked)
 
 
 class LogMovieRequest(BaseModel):
@@ -281,16 +285,62 @@ async def similar(tmdb_id: int, lang: str = "tr", region: str = config.DEFAULT_R
     return await rec().similar(tmdb_id, lang_code(lang), region.upper(), profile_id)
 
 
+# Streaming services shown in the filter: subscription / free services only (no rent-or-buy stores),
+# variants ("with Ads", channel add-ons) merged into one chip. Order = how popular they are in Turkey.
+import re as _re
+PROVIDER_GROUPS = [
+    ("netflix", "Netflix", r"^netflix"),
+    ("prime", "Amazon Prime Video", r"^amazon prime video"),
+    ("disney", "Disney+", r"^disney"),
+    ("hbomax", "HBO Max", r"^(hbo max|max)( |$)"),
+    ("tabii", "tabii", r"^tabii"),
+    ("bein", "beIN CONNECT", r"^bein"),
+    ("tod", "TOD", r"^tod( |$)"),
+    ("exxen", "Exxen", r"^exxen"),
+    ("gain", "GAİN", r"^gain"),
+    ("tvplus", "TV+", r"^(tv\+|tv plus|turkcell)"),
+    ("blutv", "BluTV", r"^blu ?tv"),
+    ("puhutv", "puhutv", r"^puhu"),
+    ("tivibu", "Tivibu", r"tivibu"),
+    ("dsmart", "D-Smart GO", r"^d-?smart"),
+    ("appletv", "Apple TV+", r"^apple tv(\+| plus)"),
+    ("mubi", "MUBI", r"^mubi"),
+    ("youtube", "YouTube Premium", r"^youtube premium"),
+    ("crunchyroll", "Crunchyroll", r"^crunchyroll"),
+    ("paramount", "Paramount+", r"^paramount"),
+    ("skyshowtime", "SkyShowtime", r"^skyshowtime"),
+    ("hulu", "Hulu", r"^hulu$"),
+    ("peacock", "Peacock", r"^peacock"),
+    ("now", "NOW", r"^now( tv)?$"),
+]
+
+
 @app.get("/api/providers")
 async def providers(region: str = config.DEFAULT_REGION, media: str = "movie"):
     t = state["tmdb"]
     if not t.available:
         return []
-    d = await t.get(f"/watch/providers/{'tv' if media == 'tv' else 'movie'}", watch_region=region.upper(), ttl=7 * 24 * 3600)
-    res = sorted((d or {}).get("results", []),
-                 key=lambda p: (p.get("display_priorities") or {}).get(region.upper(), p.get("display_priority", 999)))
+    region = region.upper()
     from .tmdb import img
-    return [{"id": p["provider_id"], "name": p["provider_name"], "logo": img(p.get("logo_path"), "w92")} for p in res[:40]]
+    found = {}
+    for kind in ("movie", "tv"):          # one list for movies and series
+        d = await t.get(f"/watch/providers/{kind}", watch_region=region, ttl=7 * 24 * 3600)
+        for p in (d or {}).get("results", []):
+            name = (p.get("provider_name") or "").strip()
+            if "channel" in name.lower() and not name.lower().startswith(("netflix", "hbo")):
+                continue                    # "X Amazon Channel" add-ons
+            for key, label, pattern in PROVIDER_GROUPS:
+                if _re.search(pattern, name, _re.I):
+                    g = found.setdefault(key, {"key": key, "name": label, "ids": [], "logo": None,
+                                               "prio": (p.get("display_priorities") or {}).get(region, 999)})
+                    if p["provider_id"] not in g["ids"]:
+                        g["ids"].append(p["provider_id"])
+                    if not g["logo"] or name.lower() == label.lower():
+                        g["logo"] = img(p.get("logo_path"), "w92")
+                    break
+    order = [k for k, _, _ in PROVIDER_GROUPS]
+    groups = sorted(found.values(), key=lambda g: order.index(g["key"]))
+    return [{"key": g["key"], "name": g["name"], "ids": g["ids"], "logo": g["logo"], "id": g["ids"][0]} for g in groups]
 
 
 @app.post("/api/letterboxd/partner")
