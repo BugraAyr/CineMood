@@ -121,6 +121,7 @@ class RecommendRequest(BaseModel):
     year_to: Optional[int] = Field(None, ge=1900, le=2100)
     min_rating: Optional[float] = Field(None, ge=0, le=10)
     providers: List[int] = []
+    recent: List[int] = []                   # shown recently -> mildly pushed down, so a new request gives a fresh mix
     only_watchlist: bool = False
     disliked: List[int] = []                 # "not interested" films -> similar ones are pushed down
     weather_kind: Optional[str] = Field(None, pattern="^(sunny|cloudy|rainy|snowy|stormy|foggy)$")
@@ -166,6 +167,7 @@ class TVRecommendRequest(BaseModel):
     year_to: Optional[int] = Field(None, ge=1900, le=2100)
     min_rating: Optional[float] = Field(None, ge=0, le=10)
     providers: List[int] = []
+    recent: List[int] = []                   # shown recently -> mildly pushed down, so a new request gives a fresh mix
     only_watchlist: bool = False
     disliked: List[int] = []                 # "not interested" films -> similar ones are pushed down
     weather_kind: Optional[str] = Field(None, pattern="^(sunny|cloudy|rainy|snowy|stormy|foggy)$")
@@ -251,7 +253,7 @@ async def recommend(req: RecommendRequest):
         device=req.device, companion=req.companion, hour=req.hour, weekday=req.weekday, month=req.month,
         n=req.n, lang=lang_code(req.lang), region=req.region.upper(), exclude=req.exclude, filters=req.filters(),
         partner_id=req.partner_id, weather=req.weather(), discovery=req.discovery, seed=req.seed,
-        round_=req.round, disliked=req.disliked)
+        round_=req.round, disliked=req.disliked, recent=req.recent)
 
 
 class LogMovieRequest(BaseModel):
@@ -292,10 +294,10 @@ PROVIDER_GROUPS = [
     ("netflix", "Netflix", r"^netflix"),
     ("prime", "Amazon Prime Video", r"^amazon prime video"),
     ("disney", "Disney+", r"^disney"),
-    ("hbomax", "HBO Max", r"^(hbo max|max)( |$)"),
+    ("hbomax", "HBO Max (BluTV)", r"^(hbo max|max)( |$)"),
     ("tabii", "tabii", r"^tabii"),
-    ("bein", "beIN CONNECT", r"^bein"),
-    ("tod", "TOD", r"^tod( |$)"),
+    ("bein", "beIN CONNECT", r"^bein"),   # in Turkey beIN CONNECT is now TOD
+    ("tod", "TOD (beIN CONNECT)", r"^tod( |$)"),
     ("exxen", "Exxen", r"^exxen"),
     ("gain", "GAİN", r"^gain"),
     ("tvplus", "TV+", r"^(tv\+|tv plus|turkcell)"),
@@ -445,7 +447,7 @@ async def tv_recommend(req: TVRecommendRequest):
         profile_id=req.profile_id, mood=req.mood, strategy=req.strategy, device=req.device, companion=req.companion,
         hour=req.hour, weekday=req.weekday, month=req.month, n=req.n, lang=lang_code(req.lang),
         region=req.region.upper(), exclude=req.exclude, filters=req.filters(),
-        weather=req.weather(), discovery=req.discovery, seed=req.seed, round_=req.round)
+        weather=req.weather(), discovery=req.discovery, seed=req.seed, round_=req.round, recent=req.recent)
 
 
 @app.get("/api/tv/{tv_id}")

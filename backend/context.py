@@ -300,7 +300,7 @@ class ContextScorer:
             else:
                 m *= 0.3
             primary = (genres or [None])[0]
-            if primary in BAD_PRIMARY.get(ctx["effective_mood"], ()):
+            if primary in BAD_PRIMARY.get(ctx["effective_mood"], ()) and not ctx.get("genre_override"):
                 m *= 0.55
             # concert films / music docs are not a mood match for story moods
             if g and g <= {"Music", "Documentary"} and ctx["effective_mood"] not in ("happy", "nostalgic", "thoughtful"):

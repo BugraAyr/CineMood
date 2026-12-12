@@ -290,7 +290,7 @@
         <input type="checkbox" id="fOnlyWl" ${f.only_watchlist ? "checked" : ""}><span></span>🔖 ${t.only_wl}</label></div>
       <div class="f-block"><label>📺 ${t.f_providers} <small>${t.f_providers_hint} · ${S.region}</small></label><div class="chips" id="provChips">${providerChips()}</div></div>
       <div class="f-block"><label>${t.f_countries}</label><div class="chips">${COUNTRIES.map(c =>
-        `<button class="fchip ${f.countries.includes(c) ? "inc" : ""}" data-country="${c}">${flag(c)} ${esc(t.countries[c] || c)}</button>`).join("")}</div></div>
+        `<button class="fchip ${f.countries.includes(c) ? "inc" : ""}" data-country="${c}">${f.countries.includes(c) ? "✓ " : ""}${esc(t.countries[c] || c)}</button>`).join("")}</div></div>
     </details>`;
   }
   function providerChips() {
@@ -452,7 +452,9 @@
     const n = now(); const tv = S.mode === "tv";
     try {
       const w = S.useWeather && S.weather ? { weather_kind: S.weather.kind, weather_temp: S.weather.temp } : {};
-      const common = { ...S.filters, ...w, discovery: S.discovery, seed: S.seed, round: S._round || 0, disliked: (S.hidden || []).slice(-40), mood: S.mood, strategy: S.strategy, device: S.device, companion: S.companion, ...n, n: 19,
+      const recentKey = tv ? "recent_tv" : "recent_movie";
+      const common = { ...S.filters, ...w, discovery: S.discovery, seed: S.seed, round: S._round || 0, disliked: (S.hidden || []).slice(-40),
+        recent: store.get(recentKey, []).slice(-150), mood: S.mood, strategy: S.strategy, device: S.device, companion: S.companion, ...n, n: 19,
         lang: S.lang, region: S.region, exclude: [...S.hidden, ...(extraExclude || [])], only_new: S.onlyNew };
       const res = tv
         ? await api("/api/tv/recommend", { method: "POST", body: JSON.stringify({ ...common, profile_id: S.tvProfileId }) })
@@ -467,6 +469,8 @@
         return doRecommend(false);
       }
       if (tv) S.tvResults = res; else S.results = res;
+      // remember what was shown, so the next fresh request leans towards new titles
+      store.set(recentKey, [...store.get(recentKey, []).filter(x => !res.items.some(i => i.tmdb_id === x)), ...res.items.map(i => i.tmdb_id)].slice(-150));
       renderResults(res);
     } catch (e) { if (seq === recSeq) box.innerHTML = `<div class="empty">${errMsg(e)}</div>`; }
   }
@@ -509,6 +513,7 @@
     box.innerHTML = `
       <h2 class="section-title"><span class="num">3</span>${t.results_title}
         <span class="chip accent small">${MOOD_EMOJI[res.context.effective_mood] || ""} ${moodLbl}</span>
+        ${res.context.genre_override ? res.context.boost.map(g => `<span class="chip small">🎭 ${esc(gName(g))}</span>`).join("") : ""}
         ${res.user?.kind && res.user.kind !== "guest" ? `<span class="chip small">${esc(res.user.name || "")}</span>` : ""}
         <span style="flex:1"></span><button class="btn btn-ghost" id="btnReroll">🔄 ${t.reroll}</button></h2>
       <div class="featured">

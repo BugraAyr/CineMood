@@ -24,6 +24,16 @@ def _year(date_str):
         return None
 
 
+def apply_genre_override(ctx, f):
+    """Genres picked in the filter are what the user explicitly wants: they replace the mood's genre rule
+    (picking "Drama" while the mood is "Funny" must give dramas, not comedies). The mood still tunes the ranking."""
+    if f.genres:
+        ctx["boost"] = list(f.genres)
+        ctx["extra"] = []
+        ctx["avoid"] = [a for a in ctx["avoid"] if a not in f.genres]
+        ctx["genre_override"] = True
+
+
 def is_latin(text):
     """True if the text is (mostly) Latin script, i.e. readable for a TR/EN user."""
     letters = [ch for ch in str(text) if ch.isalpha()]
@@ -527,6 +537,8 @@ class Recommender:
                 b *= 0.75                                 # concert films / docs only when they really fit
             mult, ctx_reasons = e.context.score(ctx, c["genres"], c["runtime"], c["year"])
             final = b * mult
+            if c["tmdb_id"] in ctx.get("recent", ()):
+                final *= 0.6           # seen in the last few lists -> make room for something new
             if sim_dis[k] > 0.7:       # the 30 % most similar to dismissed films lose up to 35 %
                 final *= 1 - 0.35 * (sim_dis[k] - 0.7) / 0.3
             disc = ctx.get("discovery", "balanced")
@@ -571,7 +583,7 @@ class Recommender:
         (a core genre, and not a primary genre that contradicts the mood), unless that leaves too few."""
         if not ctx["boost"]:
             return cands
-        bad = BAD_PRIMARY.get(ctx["effective_mood"], set())
+        bad = set() if ctx.get("genre_override") else BAD_PRIMARY.get(ctx["effective_mood"], set())
         avoid = set(ctx["avoid"])
         tiers = [
             [c for c in cands if mood_fit(ctx, c["genres"]) >= 0.75 and (c["genres"] or [None])[0] not in bad
@@ -611,13 +623,15 @@ class Recommender:
     async def recommend(self, profile_id=None, ml_user_id=None, mood="normal", strategy="match", device="desktop",
                         companion="alone", hour=20, weekday=6, month=1, n=20, lang="en-US", region="TR",
                         exclude=(), filters: Filters = None, partner_id=None, weather=None,
-                        discovery="balanced", seed=None, round_=0, disliked=()):
+                        discovery="balanced", seed=None, round_=0, disliked=(), recent=()):
         e = self.e
         f = filters or Filters()
         f.region = region
         um = self.build_group([profile_id, partner_id]) if partner_id else self.build_user(profile_id, ml_user_id)
         ctx = e.context.build(mood, strategy, device, companion, hour, weekday, month, weather)
         ctx["discovery"], ctx["seed"] = discovery, seed
+        apply_genre_override(ctx, f)
+        ctx["recent"] = set(int(x) for x in list(recent)[-150:])
         excl = set(int(x) for x in exclude) | um.watched
         rnd = max(0, min(int(round_ or 0), 10))           # "recommend different" round
 
@@ -637,7 +651,7 @@ class Recommender:
         if ctx["boost"]:   # mood picked: pre-select only catalog films that really fit it
             if not hasattr(self, "_cat_genres"):
                 self._cat_genres = list(cat["genre_list"])
-            bad = BAD_PRIMARY.get(ctx["effective_mood"], set())
+            bad = set() if ctx.get("genre_override") else BAD_PRIMARY.get(ctx["effective_mood"], set())
             avoid = set(ctx["avoid"])
             mm = np.array([mood_fit(ctx, g) > 0 and (g or [None])[0] not in bad and not set(g) & avoid
                            for g in self._cat_genres])

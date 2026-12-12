@@ -281,7 +281,7 @@ class TVRecommender:
 
     async def recommend(self, profile_id=None, mood="normal", strategy="match", device="tv", companion="alone",
                         hour=20, weekday=6, month=1, n=20, lang="en-US", region="TR", exclude=(), filters: Filters = None,
-                        weather=None, discovery="balanced", seed=None, round_=0):
+                        weather=None, discovery="balanced", seed=None, round_=0, recent=()):
         f = filters or Filters()
         f.region = region
         if not self.tmdb.available:
@@ -289,6 +289,9 @@ class TVRecommender:
         um = self.build_user(profile_id)
         ctx = self.e.context.build(mood, strategy, device, companion, hour, weekday, month, weather)
         ctx["discovery"], ctx["seed"] = discovery, seed
+        from .recommender import apply_genre_override
+        apply_genre_override(ctx, f)
+        ctx["recent"] = set(int(x) for x in list(recent)[-150:])
         excl = set(int(x) for x in exclude) | um["watched"]
         gids = list(dict.fromkeys(MOVIE_TO_TV_ID[g] for g in (f.genres or ctx["boost"]) if g in MOVIE_TO_TV_ID))[:4]
         extra = f.tmdb_params(tv=True)
@@ -453,6 +456,8 @@ class TVRecommender:
             if "trending" in c["sources"]:
                 reasons.append(("trending", None))
             final = b * mult
+            if c["tmdb_id"] in ctx.get("recent", ()):
+                final *= 0.6
             if ctx.get("effective_mood") == "scared" and "Horror" in c["genres"]:
                 final *= 1.4                     # "scare me": real horror before crime thrillers
             if ctx.get("discovery") == "gems":
