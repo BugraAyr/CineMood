@@ -8,7 +8,7 @@
   <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python" />
   <img src="https://img.shields.io/badge/FastAPI-Backend-009688?style=for-the-badge&logo=fastapi&logoColor=white" alt="FastAPI" />
   <img src="https://img.shields.io/badge/Hybrid_ML-SVD_%2B_TF--IDF_%2B_MMR-8B5CF6?style=for-the-badge" alt="Hybrid ML" />
-  <img src="https://img.shields.io/badge/PWA_%26_Android-APK_Ready-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android & PWA" />
+  <img src="https://img.shields.io/badge/PWA-Mobile_Ready-3DDC84?style=for-the-badge&logo=pwa&logoColor=white" alt="PWA" />
   <img src="https://img.shields.io/badge/UI-TR_%7C_EN-EC4899?style=for-the-badge" alt="TR / EN" />
   <img src="https://img.shields.io/badge/Usage-Personal_%2F_Non--Commercial-F59E0B?style=for-the-badge" alt="Non-Commercial" />
 </p>
@@ -22,7 +22,7 @@
   <a href="#-öneri-motoru-nasıl-çalışır">Algoritma</a> •
   <a href="#-hızlı-kurulum">Kurulum</a> •
   <a href="#-ücretsiz-tmdb-api-anahtarı-alma">TMDB API</a> •
-  <a href="#-mobil-android-apk--pwa">Mobil & APK</a> •
+  <a href="#-mobil-pwa">Mobil (PWA)</a> •
   <a href="#-bulut-kurulumu-hugging-face-spaces">Bulut</a> •
   <a href="#-akademik-benchmark">Benchmark</a> •
   <a href="#-veri-kaynakları-ve-kullanım-şartları">Atıflar</a>
@@ -45,7 +45,7 @@
 | 🎬 **Zengin Detay Ekranı** | YouTube fragmanı, oyuncular, yönetmen, konu, TMDB / IMDb / MovieLens *(+ opsiyonel Rotten Tomatoes & Metacritic)* puanları, **nereden izlenir** (JustWatch), sezon/bölüm takibi. |
 | 💡 **Açıklanabilir Öneriler** | Her öneri neden seçildiğini anlatır: *"Blade Runner'ı sevdiğin için"*, *"Sevdiğin yönetmen"*, *"Watchlist'inde"*, *"Yağmurlu güne yakışır"*, *"Gizli hazine"*… |
 | 📊 **Kişisel İstatistikler** | İzleme geçmişi, puan dağılımı, en çok izlenen ve en yüksek puan verilen türler, dönem grafikleri. |
-| 📱 **Modern Koyu Tema, PWA & APK** | Sıfır build gerektiren hızlı vanilla JS arayüzü, **TR / EN** dil desteği, PWA desteği ve hazır **Android APK** kabuğu. |
+| 📱 **Modern Koyu Tema & PWA** | Sıfır build gerektiren hızlı vanilla JS arayüzü, **TR / EN** dil desteği ve telefona kurulabilir **PWA** desteği. |
 
 ---
 
@@ -132,27 +132,15 @@ Bu repo **hiçbir kişisel API anahtarı içermez**; herkes kendi ücretsiz TMDB
 
 ---
 
-## 📱 Mobil (Android APK & PWA)
+## 📱 Mobil (PWA)
 
 <details>
-<summary><strong>📲 Telefonda PWA veya Android APK olarak kullanma adımları</strong></summary>
+<summary><strong>📲 Telefonda PWA (Ana Ekrana Ekle) olarak kullanma adımları</strong></summary>
 
-### PWA (Android & iOS)
-1. `.env` dosyasına `HOST=0.0.0.0` ekle ve `python run.py` ile başlat.
-2. Telefonunda bilgisayarın yerel IP'sini aç *(ör. `http://192.168.1.20:8000`)*.
-3. Tarayıcı menüsünden **Ana ekrana ekle** seç.
-
-### Android Uygulaması (`android/CineMood.apk`)
-`android/CineMood.apk` dosyasını telefona aktarıp kur *(Bilinmeyen kaynaklara izin ver)*. Uygulama, bilgisayarında veya bulutta çalışan CineMood sunucuna bağlanan hafif bir WebView kabuğudur:
-1. Bilgisayarda `.env` içine `HOST=0.0.0.0` yazıp `python run.py` başlat *(Güvenlik Duvarı sorarsa özel ağlarda izin ver)*.
-2. `ipconfig` komutuyla yerel IPv4 adresini öğren *(ör. `192.168.1.20`)*.
-3. Aynı Wi-Fi'dayken uygulamada `192.168.1.20:8000` yaz → **Bağlan**.
-
-APK'yı kaynaktan yeniden derlemek için (Linux):
-```bash
-sudo apt install aapt apksigner zipalign dalvik-exchange android-sdk-platform-23
-bash android/build.sh
-```
+1. `.env` dosyasına `HOST=0.0.0.0` ekle ve `python run.py` ile başlat *(Windows Güvenlik Duvarı sorarsa özel ağlarda izin ver)*.
+2. Bilgisayarın yerel IP adresini öğren (`ipconfig` → *IPv4 Address*, ör. `192.168.1.20`).
+3. Aynı Wi-Fi'daki telefonunda tarayıcıdan `http://192.168.1.20:8000` adresini aç.
+4. Tarayıcı menüsünden **Ana ekrana ekle** seçerek uygulama gibi kullan.
 
 </details>
 
@@ -192,7 +180,6 @@ Bilgisayarın kapalıyken de telefonundan erişmek için `deploy/huggingface/` a
 │   ├── weather.py           # Open-Meteo anlık hava durumu istemcisi
 │   └── storage.py           # Opsiyonel bulut profil yedekleme (HF Datasets)
 ├── frontend/                # Vanilla JS tek sayfa web uygulaması + PWA manifest & service worker
-├── android/                 # Hafif Android WebView kabuğu + derleme betiği
 ├── deploy/huggingface/      # Hugging Face Spaces Docker dağıtım dosyaları
 ├── src/                     # Veri setleri + karşılaştırma için eski Gradio prototipi & benchmarklar
 ├── run.py                   # Uygulama başlatıcı (--open desteğiyle)
@@ -234,9 +221,3 @@ Eski Gradio prototipi (`src/app.py`), hibrit çekirdek (`src/hybrid.py`) ve değ
 | **Letterboxd** | Resmi herkese açık RSS + kullanıcının kendi dışa aktarımı | HTML kazıma (scraping) **yapılmaz**. Letterboxd ile resmi bağlantısı yoktur. |
 | **Open-Meteo** | Anlık hava durumu (konum/şehir) | Ücretsiz, anahtarsız, ticari olmayan kullanım — *Weather data by Open-Meteo.com (CC BY 4.0)*. |
 | **YouTube** | Fragman oynatıcı (`youtube-nocookie`) | Standart gömülü oynatıcı. |
-
----
-
-<div align="center">
-  <sub>🔐 <strong>Güvenlik Notu:</strong> API anahtarları hiçbir zaman kaynak koda yazılmaz; yalnızca <code>.gitignore</code> ile korunan yerel <code>.env</code> dosyasında saklanır.</sub>
-</div>

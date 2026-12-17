@@ -19,9 +19,8 @@ venv/
 # old benchmark outputs
 src/academic_results/
 
-# android signing key (keep it private) and build output
-android/*.keystore
-android/build/
+# local android wrapper (kept local, not published in repo)
+android/
 deploy/huggingface/space/
 
 # generated upload package for the Hugging Face Space
@@ -29,3 +28,8 @@ deploy/*.zip
 
 # local scratch / old exports
 Claude outputs/
+/I2RS2526F_ProjectGroup_c.zip
+/keywords.csv
+/links_small.csv
+/movies.csv
+/ratings.csv
