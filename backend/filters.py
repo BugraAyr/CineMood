@@ -27,6 +27,10 @@ class Filters:
     only_watchlist: bool = False                          # pick only from my watchlist
     region: str = "TR"
 
+    def __post_init__(self):
+        if self.year_from and self.year_to and self.year_from > self.year_to:
+            self.year_from, self.year_to = self.year_to, self.year_from
+
     @property
     def active(self):
         return bool(self.genres or self.exclude_genres or self.countries or self.year_from or self.year_to

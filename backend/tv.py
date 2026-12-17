@@ -22,7 +22,6 @@ from scipy import sparse
 import scipy.sparse.linalg  # noqa: F401
 
 from . import config
-from . import serializd
 from .context import genre_share, mood_keyword_hit, mood_keyword_ids, taste_genre_factor
 from .engine import pct_rank, weighted_rating
 from .filters import Filters, provider_ids
@@ -112,22 +111,6 @@ class TVRecommender:
                 s["title"] = s.get("title") or m["title"]
         save_profile(p)
         return p
-
-    async def connect_serializd(self, username):
-        data = await serializd.fetch_user(username.strip().lstrip("@"))
-        pid = username.strip().lstrip("@").lower()
-        p = load_profile(pid) or {"id": pid, "username": username, "display_name": username,
-                                  "shows": {}, "watchlist": {}, "sources": []}
-        for sid, s in data["shows"].items():
-            cur = p["shows"].get(str(sid), {})
-            if cur.get("source") == "local" and cur.get("rating"):
-                s["rating"] = cur["rating"]          # local edits win
-            p["shows"][str(sid)] = {**cur, **s, "meta": cur.get("meta")}
-        for sid, w in data["watchlist"].items():
-            p["watchlist"].setdefault(str(sid), w)
-        if "serializd" not in p["sources"]:
-            p["sources"].append("serializd")
-        return await self._resolve(p)
 
     async def log_show(self, pid, tv_id, rating=None, liked=False, status="watched"):
         pid = (pid or "me").lower()
@@ -306,21 +289,35 @@ class TVRecommender:
         ctx["discovery"], ctx["seed"] = discovery, seed
         from .recommender import apply_genre_override
         apply_genre_override(ctx, f)
-        ctx["recent"] = set(int(x) for x in list(recent)[-150:])
+        recent_list = [int(x) for x in list(recent)[-80:]]
+        ctx["recent"] = set(recent_list)
+        ctx["recent_idx"] = {tid: i for i, tid in enumerate(recent_list)}
         excl = set(int(x) for x in exclude) | um["watched"]
-        gids = list(dict.fromkeys(MOVIE_TO_TV_ID[g] for g in (f.genres or ctx["boost"]) if g in MOVIE_TO_TV_ID))[:4]
+        gids = list(dict.fromkeys(MOVIE_TO_TV_ID[g] for g in (f.genres or ctx["boost"]) if g in MOVIE_TO_TV_ID))
+        if not f.genres:
+            gids = gids[:4]
         extra = f.tmdb_params(tv=True)
         # anime / cartoons only if you actually watch them (or picked Animation) - otherwise they flood the
         # highest-rated TV lists
         share = um.get("genre_share") or {}
         no_anim = bool(share) and share.get("Animation", 0) < 0.03 and "Animation" not in (f.genres or [])
-        WG = "10763,10767,10764,10766" + (",16" if no_anim else "")
+        wg_ids = ["10763", "10767", "10764", "10766"]
+        if no_anim:
+            wg_ids.append("16")
+        for g in (f.exclude_genres or []):
+            if g not in KEYWORD_GENRES and g in MOVIE_TO_TV_ID:
+                sid = str(MOVIE_TO_TV_ID[g])
+                if sid not in wg_ids:
+                    wg_ids.append(sid)
+        WG = ",".join(wg_ids)
         mv = 40 if f.countries else 200
+        rnd = max(0, min(int(round_ or 0), 10))
         tasks, meta = [], []
-        for fl in [x for x in um["films"] if x["weight"] > 0][:8]:
+        seeds = [x for x in um["films"] if x["weight"] > 0]
+        seeds = (seeds[8 * rnd:8 * rnd + 8] or seeds[:8]) if rnd else seeds[:8]
+        for fl in seeds:
             tasks.append(self.tmdb.tv_recommendations(fl["tmdb_id"]))
             meta.append(("tmdb_rec", fl["title"]))
-        rnd = max(0, min(int(round_ or 0), 10))
         for page in range(1, min(4 * (rnd + 1), 15) + 1):  # deeper pages on every round, earlier pages kept
             tasks.append(self.tmdb.tv_discover(gids, page=page, min_votes=mv, without_genres=WG, **extra))
             meta.append(("discover", None))
@@ -401,7 +398,7 @@ class TVRecommender:
         if not cands:
             return {"items": [], "context": ctx}
         self._score(cands, um, ctx)
-        best = sorted(cands, key=lambda c: -c["score"])[:50]
+        best = sorted(cands, key=lambda c: -c["score"])[:(120 if (f.providers or f.countries) else 70)]
         lights = await asyncio.gather(*(self.tmdb.tv_light(c["tmdb_id"]) for c in best))
         for c, d in zip(best, lights):
             if d:
@@ -491,8 +488,11 @@ class TVRecommender:
             if "trending" in c["sources"]:
                 reasons.append(("trending", None))
             final = b * mult
-            if c["tmdb_id"] in ctx.get("recent", ()):
-                final *= 0.6
+            rec_idx = ctx.get("recent_idx") or {}
+            if c["tmdb_id"] in rec_idx:
+                total_r = max(1, len(rec_idx) - 1)
+                age = (len(rec_idx) - 1 - rec_idx[c["tmdb_id"]]) / total_r
+                final *= 0.25 + 0.60 * age
             final *= taste_genre_factor(um.get("genre_share"), c["genres"], ctx.get("chosen_genres", ()))
             mood = ctx.get("effective_mood")
             if mood_keyword_ids(mood):
@@ -515,7 +515,8 @@ class TVRecommender:
             elif ctx.get("discovery") == "popular":
                 final *= 0.7 + 0.6 * pop[k]
             if ctx.get("seed"):
-                final *= 1 + 0.18 * float(np.random.default_rng((int(ctx["seed"]) * 1000003 + c["tmdb_id"]) % (2**32)).standard_normal())
+                jitter = 1 + 0.22 * float(np.random.default_rng((int(ctx["seed"]) * 1000003 + c["tmdb_id"]) % (2**32)).standard_normal())
+                final *= max(0.55, min(1.55, jitter))
             c["score"] = float(final)
             c["reasons"] = reasons
             c["_vec"] = V[k]
@@ -582,7 +583,6 @@ class TVRecommender:
                              "episode": nxt.get("episode_number")} if nxt else None,
             "tmdb_url": f"https://www.themoviedb.org/tv/{tv_id}",
             "imdb_url": f"https://www.imdb.com/title/{imdb_id}/" if imdb_id else None,
-            "serializd_url": f"https://www.serializd.com/show/{tv_id}",
         }
         from .recommender import is_latin
         if not lang.startswith("en") and out["title"] == out["original_title"] and not is_latin(out["title"]):

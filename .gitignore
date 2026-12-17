@@ -26,3 +26,6 @@ deploy/huggingface/space/
 
 # generated upload package for the Hugging Face Space
 deploy/*.zip
+
+# local scratch / old exports
+Claude outputs/

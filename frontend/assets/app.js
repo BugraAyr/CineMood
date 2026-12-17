@@ -192,22 +192,19 @@
       return `<div class="glass connect">
         <div class="connected">
           <div class="avatar">${esc(initial(S.tvProfile.display_name))}</div>
-          <div class="meta"><span>${t.connected_as} · ${S.tvProfile.sources.includes("serializd") ? "Serializd" : "CineMood"}</span><b>${esc(S.tvProfile.display_name || "")}</b>
+          <div class="meta"><span>${t.connected_as} · CineMood</span><b>${esc(S.tvProfile.display_name || "")}</b>
             <span>${st.shows} ${t.shows_short} · ${st.watchlist} ${t.watchlist_short}${st.avg_rating ? ` · ★ ${st.avg_rating}` : ""}</span></div>
           <button class="btn btn-ghost" id="btnTvDisconnect">${t.disconnect}</button>
         </div>
         <label class="dropzone" id="tvDrop">⬆ ${t.tv_csv}<small>${t.tv_csv_hint}</small><input type="file" id="tvFileIn" accept=".csv" hidden></label>
-        <p>${t.sz_local}</p>
+        <p>${t.tv_local}</p>
       </div>`;
     }
     return `<div class="glass connect">
-      <h3><span class="lb-dots"><i style="background:#ff4d6d"></i><i style="background:#ffbe0b"></i></span>${t.sz_title}</h3>
-      <p>${t.sz_sub}</p>
-      <form class="input-row" id="szForm"><input class="input" id="szUser" placeholder="${t.sz_ph}" autocomplete="off" autocapitalize="off">
-        <button class="btn btn-primary" id="btnSz">${t.connect_btn}</button></form>
-      <div class="divider">${t.or}</div>
+      <h3><span class="lb-dots"><i style="background:#ff4d6d"></i><i style="background:#ffbe0b"></i></span>${t.tv_profile_title}</h3>
+      <p>${t.tv_profile_sub}</p>
       <label class="dropzone" id="tvDrop">⬆ ${t.tv_csv}<small>${t.tv_csv_hint}</small><input type="file" id="tvFileIn" accept=".csv" hidden></label>
-      <p>💡 ${t.sz_local}</p>
+      <p>💡 ${t.tv_local}</p>
     </div>`;
   }
 
@@ -362,7 +359,13 @@
       let v = b.dataset.v; if (seg.dataset.fseg === "min_rating") v = v === "null" ? null : +v;
       S.filters[seg.dataset.fseg] = v; saveFilters();
     }));
-    box.querySelectorAll("[data-fyear]").forEach(sel => sel.onchange = () => { S.filters[sel.dataset.fyear] = sel.value ? +sel.value : null; saveFilters(); });
+    box.querySelectorAll("[data-fyear]").forEach(sel => sel.onchange = () => {
+      S.filters[sel.dataset.fyear] = sel.value ? +sel.value : null;
+      if (S.filters.year_from && S.filters.year_to && S.filters.year_from > S.filters.year_to) {
+        [S.filters.year_from, S.filters.year_to] = [S.filters.year_to, S.filters.year_from];
+      }
+      saveFilters();
+    });
     box.querySelectorAll("[data-genre]").forEach(b => b.onclick = () => {
       const g = b.dataset.genre, f = S.filters;
       if (f.genres.includes(g)) { f.genres = f.genres.filter(x => x !== g); f.exclude_genres.push(g); }
@@ -396,7 +399,15 @@
       seg.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
       recommend();
     }));
-    $("#btnRecommend").onclick = () => { S.seed = Math.floor(Math.random() * 2e9) + 1; doRecommend(true); };
+    $("#btnRecommend").onclick = () => {
+      const cur = (S.mode === "tv" ? S.tvResults : S.results)?.items || [];
+      if (cur.length) {
+        S._shown = [...new Set([...(S._shown || []), ...cur.map(i => i.tmdb_id)])].slice(-300);
+        S._round = (S._round || 0) + 1;
+      }
+      S.seed = Math.floor(Math.random() * 2e9) + 1;
+      doRecommend(true, S._shown && S._shown.length ? S._shown : null);
+    };
     $("#btnLucky").onclick = () => {
       const res = S.mode === "tv" ? S.tvResults : S.results; const items = res?.items || [];
       if (!items.length) return recommend(true);
@@ -425,14 +436,6 @@
     };
     const prm = $("#btnPartnerRm");
     if (prm) prm.onclick = () => { S.partner = null; store.set("partner", null); S.results = null; renderDiscover("movie"); };
-    const sz = $("#szForm");
-    if (sz) sz.onsubmit = async e => {
-      e.preventDefault();
-      const u = $("#szUser").value.trim(); if (!u) return;
-      const b = $("#btnSz"); b.disabled = true; b.innerHTML = `<span class="spinner"></span> ${T().connecting}`;
-      try { setTvProfile(await api("/api/serializd/connect", { method: "POST", body: JSON.stringify({ username: u }) })); toast("✓ Serializd"); }
-      catch (err) { toast(errMsg(err)); b.disabled = false; b.textContent = T().connect_btn; }
-    };
     const tvIn = $("#tvFileIn");
     if (tvIn) tvIn.onchange = async () => {
       const file = tvIn.files[0]; if (!file) return;
@@ -490,7 +493,7 @@
       const w = S.useWeather && S.weather ? { weather_kind: S.weather.kind, weather_temp: S.weather.temp } : {};
       const recentKey = tv ? "recent_tv" : "recent_movie";
       const common = { ...S.filters, ...w, discovery: S.discovery, seed: S.seed, round: S._round || 0, disliked: (S.hidden || []).slice(-40),
-        recent: store.get(recentKey, []).slice(-150), mood: S.mood, strategy: S.strategy, device: S.device, companion: S.companion, ...n, n: 19,
+        recent: store.get(recentKey, []).slice(-80), mood: S.mood, strategy: S.strategy, device: S.device, companion: S.companion, ...n, n: 19,
         lang: S.lang, region: S.region, exclude: [...S.hidden, ...(extraExclude || [])], only_new: S.onlyNew };
       const res = tv
         ? await api("/api/tv/recommend", { method: "POST", body: JSON.stringify({ ...common, profile_id: S.tvProfileId }) })
@@ -506,7 +509,7 @@
       }
       if (tv) S.tvResults = res; else S.results = res;
       // remember what was shown, so the next fresh request leans towards new titles
-      store.set(recentKey, [...store.get(recentKey, []).filter(x => !res.items.some(i => i.tmdb_id === x)), ...res.items.map(i => i.tmdb_id)].slice(-150));
+      store.set(recentKey, [...store.get(recentKey, []).filter(x => !res.items.some(i => i.tmdb_id === x)), ...res.items.map(i => i.tmdb_id)].slice(-80));
       renderResults(res);
     } catch (e) { if (seq === recSeq) box.innerHTML = `<div class="empty">${errMsg(e)}</div>`; }
   }
@@ -634,8 +637,6 @@
     if (d.metacritic) scores.push(`<div class="score"><small>Metacritic</small><b>${esc(d.metacritic)}</b></div>`);
     if (d.letterboxd_url) scores.push(`<a class="score lb" href="${d.letterboxd_url}" target="_blank" rel="noopener"><small>Letterboxd</small>
       <b>${d.user?.rating ? "★ " + d.user.rating : "↗"}</b><span>${d.user?.rating ? T().your_rating : T().lb_avg}</span></a>`);
-    if (d.serializd_url) scores.push(`<a class="score lb" href="${d.serializd_url}" target="_blank" rel="noopener"><small>Serializd</small>
-      <b>${d.user?.rating ? "★ " + d.user.rating : "↗"}</b><span>${d.user?.rating ? T().your_rating : T().lb_avg}</span></a>`);
     if (d.movielens) scores.push(`<div class="score"><small>MovieLens</small><b>${d.movielens.avg}</b><span>${d.movielens.count} ${t.votes}</span></div>`);
     const tv = d.media === "tv";
     const facts = [
@@ -683,7 +684,6 @@
           ${(d.keywords || []).length ? `<h3>${t.keywords}</h3><div class="reasons">${d.keywords.map(k => `<span class="chip small">${esc(k)}</span>`).join("")}</div>` : ""}
           <h3>${t.open_on}</h3><div class="links">
             ${d.letterboxd_url ? `<a class="btn btn-ghost" href="${d.letterboxd_url}" target="_blank" rel="noopener">Letterboxd ↗</a>` : ""}
-            ${d.serializd_url ? `<a class="btn btn-ghost" href="${d.serializd_url}" target="_blank" rel="noopener">Serializd ↗</a>` : ""}
             ${d.imdb_url ? `<a class="btn btn-ghost" href="${d.imdb_url}" target="_blank" rel="noopener">IMDb ↗</a>` : ""}
             <a class="btn btn-ghost" href="${d.tmdb_url}" target="_blank" rel="noopener">TMDB ↗</a>
           </div>
@@ -758,8 +758,7 @@
     $("#app").innerHTML = profileSwitch() + `
       <div class="p-head"><div class="avatar">${esc(initial(p.display_name))}</div>
         <div style="flex:1"><h1>${esc(p.display_name || "")}</h1><div class="row-mini">
-          ${p.username ? `<a href="https://www.serializd.com/user/${encodeURIComponent(p.username)}" target="_blank" rel="noopener">serializd.com/user/${esc(p.username)} ↗</a>` : ""}
-          ${p.sources.map(s => `<span class="chip small">${s.toUpperCase()}</span>`).join("")}</div></div></div>
+          ${p.sources.filter(s => s !== "serializd").map(s => `<span class="chip small">${s.toUpperCase()}</span>`).join("")}</div></div></div>
       <div class="stats">
         <div class="stat"><b>${st.shows}</b><span>${t.stats_shows}</span></div>
         <div class="stat"><b>${st.rated}</b><span>${t.stats_rated}</span></div>
@@ -866,7 +865,7 @@
         <div><b>2 · ${tr ? "Aday havuzu" : "Candidates"}</b>${tr ? "MovieLens kataloğu + TMDB önerileri, keşif (mood türleri), trendler ve watchlist." : "MovieLens catalog + TMDB recommendations, discover (mood genres), trending and watchlist."}</div>
         <div><b>3 · ${tr ? "Hibrit skor" : "Hybrid score"}</b>${tr ? "TF-IDF zevk vektörü, SVD fold-in tahmini, kalite (Bayes ort.), dış sinyal; profil büyüklüğüne göre uyarlanan ağırlıklar." : "TF-IDF taste vector, SVD fold-in prediction, quality (Bayesian avg.), external signal; weights adapt to profile size."}</div>
         <div><b>4 · ${tr ? "Bağlam" : "Context"}</b>${tr ? "Ruh hali kuralları + anket öncülleri (gün dilimi, mevsim, hafta sonu, cihaz, kişi) + DePaul + cihaz-süre Bayes önceliği." : "Mood rules + survey priors (daypart, season, weekend, device, companion) + DePaul + device-runtime Bayesian prior."}</div>
-        <div><b>📺 ${tr ? "Diziler" : "Series"}</b>${tr ? "Serializd / yerel puanlar → TF-IDF zevk vektörü + TMDB öneri grafiği (item-item) + kalite + bağlam (bölüm süresi)." : "Serializd / local ratings → TF-IDF taste vector + TMDB recommendation graph (item-item) + quality + context (episode length)."}</div>
+        <div><b>📺 ${tr ? "Diziler" : "Series"}</b>${tr ? "CSV ve yerel puanlar → TF-IDF zevk vektörü + TMDB öneri grafiği (item-item) + kalite + bağlam (bölüm süresi)." : "CSV & local ratings → TF-IDF taste vector + TMDB recommendation graph (item-item) + quality + context (episode length)."}</div>
         <div><b>🎛 ${tr ? "Filtreler" : "Filters"}</b>${tr ? "Süre (kısa film dahil), tür dahil/hariç, ülke, yıl aralığı ve minimum puan hem yerel katalogda hem TMDB keşif sorgularında uygulanır." : "Length (incl. short films), genre include/exclude, country, year range and min rating apply to both the local catalog and TMDB discover queries."}</div>
         <div><b>5 · ${tr ? "Çeşitlilik" : "Diversity"}</b>${tr ? "MMR yeniden sıralama ile birbirine çok benzeyen filmler elenir; her öneri için açıklama üretilir." : "MMR re-ranking removes near-duplicates; an explanation is generated for every pick."}</div>
       </div>
@@ -876,7 +875,7 @@
         <li><b>TMDB</b> — ${tr ? "meta veri, poster, fragman, oyuncular, öneriler" : "metadata, posters, trailers, cast, recommendations"}. ${esc(T().attribution_tmdb)}</li>
         <li><b>JustWatch</b> (${tr ? "TMDB üzerinden" : "via TMDB"}) — ${tr ? "nereden izlenir" : "where to watch"}.</li>
         <li><b>IMDb</b> — ${tr ? "resmi ticari olmayan veri seti (title.ratings)" : "official non-commercial dataset (title.ratings)"}.</li>
-        <li><b>Letterboxd / Serializd</b> — ${esc(T().attribution_lb)}</li>
+        <li><b>Letterboxd</b> — ${esc(T().attribution_lb)}</li>
         <li><b>DePaul InCarMusic/Movie context</b> & <b>${tr ? "Bağlamsal öneri anketi" : "Contextual recommendation survey"}</b> — ${tr ? "bağlam öncülleri" : "context priors"}.</li>
       </ul>
       <p style="color:var(--dim)">${esc(T().personal)}</p>
@@ -959,7 +958,7 @@
     const b = e.target.closest("button"); if (!b || b.dataset.lang === S.lang) return;
     S.lang = window.APP_LANG = b.dataset.lang; store.set("lang", S.lang); S.results = null; S.tvResults = null; route();
   };
-  $("#region").onchange = e => { S.region = e.target.value; store.set("region", S.region); S.results = null; S.tvResults = null; route(); };
+  $("#region").onchange = e => { S.region = e.target.value; store.set("region", S.region); S.filters.providers = []; store.set("filters", S.filters); S.results = null; S.tvResults = null; route(); };
 
   // ------------------------------------------------------------------ boot
   (async () => {

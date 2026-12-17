@@ -6,7 +6,8 @@ echo.
 echo   CineMood baslatiliyor... Tarayici hazir olunca kendiliginden acilacak.
 echo   Kapatmak icin bu pencereyi kapat.
 echo.
-if exist "%~dp0venv\Scripts\python.exe" (
+"%~dp0venv\Scripts\python.exe" --version >nul 2>nul
+if %errorlevel%==0 (
   "%~dp0venv\Scripts\python.exe" run.py --open
 ) else (
   where python >nul 2>nul

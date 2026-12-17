@@ -234,7 +234,7 @@ async def health():
     r = rec()
     return {"ok": True, "auth": bool(config.APP_PASSWORD), "tmdb": r.tmdb.available,
             "tmdb_configured": bool(r.tmdb.api_key), "can_setup_tmdb": not config.REQUIRE_PASSWORD,
-            "imdb": r.imdb.ready, "omdb": bool(r.omdb.key), "serializd": config.ENABLE_SERIALIZD,
+            "imdb": r.imdb.ready, "omdb": bool(r.omdb.key),
             "catalog": len(r.e.catalog), "region": config.DEFAULT_REGION,
             "moods": list(MOODS.keys()), "ml_users": sorted(int(u) for u in r.e.ratings["userId"].unique())}
 
@@ -444,23 +444,6 @@ async def search(q: str, lang: str = "tr"):
 # ----------------------------------------------------------------------------- TV series
 def tv() -> TVRecommender:
     return state["tv"]
-
-
-@app.post("/api/serializd/connect")
-async def serializd_connect(req: ConnectRequest):
-    try:
-        p = await tv().connect_serializd(req.username)
-    except PermissionError:
-        raise HTTPException(403, "serializd_disabled")
-    except ValueError:
-        raise HTTPException(400, "invalid_username")
-    except LookupError:
-        raise HTTPException(404, "user_not_found")
-    except ConnectionError as ex:
-        raise HTTPException(502, "serializd_blocked" if "403" in str(ex) else f"serializd_unreachable: {ex}")
-    except Exception as ex:
-        raise HTTPException(502, f"serializd_unreachable: {ex}")
-    return tv().profile_view(p["id"])
 
 
 @app.post("/api/tv/import")

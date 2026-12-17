@@ -421,7 +421,9 @@ class Recommender:
         if f.only_watchlist:
             return self._watchlist_candidates(um)
         src_genres = f.genres or ctx["boost"]
-        gids = [GENRE_NAME_TO_ID[g] for g in src_genres if g in GENRE_NAME_TO_ID][:4]
+        gids = [GENRE_NAME_TO_ID[g] for g in src_genres if g in GENRE_NAME_TO_ID]
+        if not f.genres:
+            gids = gids[:4]
         extra = f.tmdb_params()
         if f.exclude_genres:
             extra["without_genres"] = ",".join(str(GENRE_NAME_TO_ID[g]) for g in f.exclude_genres if g in GENRE_NAME_TO_ID)
@@ -578,8 +580,11 @@ class Recommender:
                     ctx_reasons = [("tearjerker", None) if mood == "sad" else ("mood_kw", mood)] + ctx_reasons
                 else:
                     final *= 0.8 if mood == "sad" else 0.92
-            if c["tmdb_id"] in ctx.get("recent", ()):
-                final *= 0.6           # seen in the last few lists -> make room for something new
+            rec_idx = ctx.get("recent_idx") or {}
+            if c["tmdb_id"] in rec_idx:
+                total_r = max(1, len(rec_idx) - 1)
+                age = (len(rec_idx) - 1 - rec_idx[c["tmdb_id"]]) / total_r   # 0.0 = most recent, 1.0 = oldest
+                final *= 0.25 + 0.60 * age                                   # newest -> 0.25x, oldest -> 0.85x
             if sim_dis[k] > 0.7:       # the 30 % most similar to dismissed films lose up to 35 %
                 final *= 1 - 0.35 * (sim_dis[k] - 0.7) / 0.3
             disc = ctx.get("discovery", "balanced")
@@ -590,7 +595,8 @@ class Recommender:
             elif disc == "popular":
                 final *= 0.7 + 0.6 * pop[k]
             if ctx.get("seed"):         # "recommend again": deterministic per (seed, film) jitter -> a fresh mix
-                final *= 1 + 0.18 * float(np.random.default_rng((int(ctx["seed"]) * 1000003 + c["tmdb_id"]) % (2**32)).standard_normal())
+                jitter = 1 + 0.22 * float(np.random.default_rng((int(ctx["seed"]) * 1000003 + c["tmdb_id"]) % (2**32)).standard_normal())
+                final *= max(0.55, min(1.55, jitter))
             # explanations ------------------------------------------------
             if sim_pos is not None and cb_raw[k] > 0:
                 j = int(np.argmax(sim_pos[k]))
@@ -696,7 +702,9 @@ class Recommender:
         ctx = e.context.build(mood, strategy, device, companion, hour, weekday, month, weather)
         ctx["discovery"], ctx["seed"] = discovery, seed
         apply_genre_override(ctx, f)
-        ctx["recent"] = set(int(x) for x in list(recent)[-150:])
+        recent_list = [int(x) for x in list(recent)[-80:]]
+        ctx["recent"] = set(recent_list)
+        ctx["recent_idx"] = {tid: i for i, tid in enumerate(recent_list)}
         excl = set(int(x) for x in exclude) | um.watched
         rnd = max(0, min(int(round_ or 0), 10))           # "recommend different" round
 
@@ -760,6 +768,10 @@ class Recommender:
                 pool[c["tmdb_id"]]["sources"] |= c["sources"]
                 pool[c["tmdb_id"]]["seeds"] += c["seeds"]
                 pool[c["tmdb_id"]]["mood_kw"] = pool[c["tmdb_id"]].get("mood_kw") or c.get("mood_kw", False)
+                if c.get("filter_ok"):
+                    pool[c["tmdb_id"]]["filter_ok"] = True
+                if c.get("provider_ids") and pool[c["tmdb_id"]].get("provider_ids") is None:
+                    pool[c["tmdb_id"]]["provider_ids"] = c["provider_ids"]
                 for k in ("poster_path", "backdrop_path"):
                     pool[c["tmdb_id"]][k] = pool[c["tmdb_id"]][k] or c[k]
             elif (c["vote_count"] or 0) >= min_votes or "watchlist" in c["sources"]:
@@ -776,7 +788,13 @@ class Recommender:
         # ---- 3) score, fetch runtimes for the best external ones, re-score
         um.dislike = await self._dislike_vector(disliked)
         self._score(cands, um, ctx)
-        best = sorted(cands, key=lambda c: -c["score"])[:(250 if f.providers or f.countries else 120)]
+        if f.providers and self.tmdb.available:
+            # prioritise TMDB discover candidates already known to be on the chosen streaming services
+            verified = sorted([c for c in cands if c.get("provider_ids") is not None or c.get("filter_ok")], key=lambda c: -c["score"])
+            unverified = sorted([c for c in cands if c.get("provider_ids") is None and not c.get("filter_ok")], key=lambda c: -c["score"])
+            best = verified[:200] + unverified[:max(50, 250 - min(len(verified), 200))]
+        else:
+            best = sorted(cands, key=lambda c: -c["score"])[:(250 if f.countries else 120)]
         need = [c for c in best if c["runtime"] is None or c["imdb_id"] is None or (f.countries and not c.get("countries"))
                 or (f.providers and c.get("provider_ids") is None)]
         if need and self.tmdb.available:

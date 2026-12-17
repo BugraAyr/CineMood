@@ -21,7 +21,6 @@ APP_PASSWORD = os.getenv("APP_PASSWORD", "").strip()   # set when the app is rea
 # on a Hugging Face Space (SPACE_ID is set by HF) the API refuses to serve profiles until APP_PASSWORD is set
 REQUIRE_PASSWORD = bool(os.getenv("SPACE_ID")) or os.getenv("REQUIRE_PASSWORD", "0") == "1"
 DEFAULT_REGION = os.getenv("DEFAULT_REGION", "TR").strip().upper()
-ENABLE_SERIALIZD = os.getenv("ENABLE_SERIALIZD", "1") == "1"   # unofficial public-profile endpoints
 DOWNLOAD_IMDB_RATINGS = os.getenv("DOWNLOAD_IMDB_RATINGS", "1") == "1"
 
 # Personal / non-commercial project: be polite to every upstream service.
