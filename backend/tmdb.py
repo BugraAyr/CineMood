@@ -40,6 +40,24 @@ class TMDB:
             self.available = data is not None
         return self.available
 
+    async def set_key(self, api_key: str) -> bool:
+        """Validate a new TMDB v3 API key and activate it live without restarting."""
+        key = (api_key or "").strip()
+        if not key or self.client is None:
+            return False
+        try:
+            r = await self.client.get(BASE + "/configuration", params={"api_key": key})
+            if r.status_code != 200:
+                return False
+            data = r.json()
+        except (httpx.HTTPError, ValueError):
+            return False
+        self.api_key = key
+        self.available = True
+        cfg_key = self._key("/configuration", {})
+        self._mem[cfg_key] = data
+        return True
+
     async def close(self):
         if self.client:
             await self.client.aclose()

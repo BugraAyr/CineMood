@@ -26,7 +26,13 @@ def _open_when_ready(url, port):
 
 
 if __name__ == "__main__":
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    root = os.path.dirname(os.path.abspath(__file__))
+    sys.path.insert(0, root)
+    try:
+        from dotenv import load_dotenv
+        load_dotenv(os.path.join(root, ".env"))
+    except ImportError:
+        pass
     host = os.getenv("HOST", "127.0.0.1")   # use HOST=0.0.0.0 to open it from your phone on the same Wi-Fi
     port = int(os.getenv("PORT", 8000))
     url = f"http://127.0.0.1:{port}"

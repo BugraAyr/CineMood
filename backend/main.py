@@ -6,7 +6,7 @@ import asyncio
 from contextlib import asynccontextmanager
 from typing import List, Optional
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -34,7 +34,12 @@ async def lifespan(app: FastAPI):
     engine.initialize()
     tmdb = TMDB()
     ok = await tmdb.start()
-    print("   ✓ TMDB connected" if ok else "   ⚠ TMDB unavailable (no key / no network) – offline mode")
+    if ok:
+        print("   ✓ TMDB connected")
+    elif not tmdb.api_key:
+        print("   ⚠ TMDB_API_KEY not set – offline mode. Copy .env.example to .env and add your free key (https://www.themoviedb.org/settings/api) or enter it in the web UI.")
+    else:
+        print("   ⚠ TMDB unavailable (invalid key / no network) – offline mode")
     imdb = IMDbRatings()
     imdb.start_background()
     state["rec"] = Recommender(engine, tmdb, imdb, OMDb())
@@ -195,13 +200,59 @@ class LogShowRequest(BaseModel):
     status: str = Field("watched", pattern="^(watched|watchlist|remove)$")
 
 
+class TmdbSetupRequest(BaseModel):
+    api_key: str
+
+
+def _save_env_value(key: str, value: str):
+    """Update or insert KEY=VALUE in ROOT_DIR/.env (creating it from .env.example if absent)."""
+    env_path = config.ROOT_DIR / ".env"
+    example_path = config.ROOT_DIR / ".env.example"
+    if env_path.exists():
+        lines = env_path.read_text(encoding="utf-8").splitlines()
+    elif example_path.exists():
+        lines = example_path.read_text(encoding="utf-8").splitlines()
+    else:
+        lines = []
+    prefix = f"{key}="
+    replaced = False
+    out = []
+    for line in lines:
+        if line.lstrip().startswith(prefix) and not line.lstrip().startswith("#"):
+            out.append(f"{key}={value}")
+            replaced = True
+        else:
+            out.append(line)
+    if not replaced:
+        out.append(f"{key}={value}")
+    env_path.write_text("\n".join(out) + "\n", encoding="utf-8")
+
+
 # ----------------------------------------------------------------------------- API
 @app.get("/api/health")
 async def health():
     r = rec()
-    return {"ok": True, "auth": bool(config.APP_PASSWORD), "tmdb": r.tmdb.available, "imdb": r.imdb.ready, "omdb": bool(r.omdb.key), "serializd": config.ENABLE_SERIALIZD,
+    return {"ok": True, "auth": bool(config.APP_PASSWORD), "tmdb": r.tmdb.available,
+            "tmdb_configured": bool(r.tmdb.api_key), "can_setup_tmdb": not config.REQUIRE_PASSWORD,
+            "imdb": r.imdb.ready, "omdb": bool(r.omdb.key), "serializd": config.ENABLE_SERIALIZD,
             "catalog": len(r.e.catalog), "region": config.DEFAULT_REGION,
             "moods": list(MOODS.keys()), "ml_users": sorted(int(u) for u in r.e.ratings["userId"].unique())}
+
+
+@app.post("/api/setup/tmdb")
+async def setup_tmdb(req: TmdbSetupRequest, request: Request):
+    """Allow local users to save their own TMDB API key into .env on first run."""
+    host = request.client.host if request.client else ""
+    if config.REQUIRE_PASSWORD or host not in ("127.0.0.1", "::1", "localhost"):
+        raise HTTPException(403, "setup_local_only")
+    key = (req.api_key or "").strip()
+    if not key or "\n" in key or "\r" in key:
+        raise HTTPException(400, "invalid_tmdb_key")
+    ok = await state["tmdb"].set_key(key)
+    if not ok:
+        raise HTTPException(400, "invalid_tmdb_key")
+    _save_env_value("TMDB_API_KEY", key)
+    return {"ok": True, "tmdb": True}
 
 
 @app.post("/api/letterboxd/connect")

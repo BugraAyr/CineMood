@@ -211,6 +211,41 @@
     </div>`;
   }
 
+  function tmdbBanner() {
+    if (!S.health || S.health.tmdb) return "";
+    const t = T();
+    if (!S.health.tmdb_configured && S.health.can_setup_tmdb) {
+      return `<form class="banner" id="tmdbSetupForm" style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;justify-content:space-between">
+        <div style="flex:1;min-width:240px"><b>🔑 ${t.tmdb_setup_title}</b> — ${t.tmdb_setup_sub}
+          <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener"><u>${t.tmdb_setup_link}</u></a></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <input class="input" id="tmdbKeyInput" type="password" placeholder="${t.tmdb_setup_ph}" autocomplete="off" style="min-width:220px;padding:7px 10px">
+          <button class="btn btn-primary" id="tmdbKeyBtn" style="padding:7px 14px">${t.tmdb_setup_save}</button>
+        </div></form>`;
+    }
+    return `<div class="banner">⚠ ${t.offline}</div>`;
+  }
+  function bindTmdbSetup() {
+    const form = $("#tmdbSetupForm"); if (!form) return;
+    form.onsubmit = async e => {
+      e.preventDefault();
+      const input = $("#tmdbKeyInput"), btn = $("#tmdbKeyBtn");
+      const api_key = (input.value || "").trim();
+      if (!api_key) return;
+      btn.disabled = true;
+      try {
+        await api("/api/setup/tmdb", { method: "POST", body: JSON.stringify({ api_key }) });
+        S.health = await api("/api/health");
+        S.results = null; S.tvResults = null; S.providerList = {};
+        toast(T().tmdb_setup_ok);
+        renderDiscover(S.mode);
+      } catch (err) {
+        toast(errMsg(err));
+        btn.disabled = false;
+      }
+    };
+  }
+
   function renderDiscover(mode = "movie") {
     S.mode = mode; const tv = mode === "tv";
     const t = T(); const n = now(); const dp = daypart(n.hour);
@@ -220,7 +255,7 @@
     const seg = (key, opts, icons) => `<div class="seg" data-seg="${key}">${Object.entries(opts).map(([k, v]) =>
       `<button data-v="${k}" class="${S[key] === k ? "on" : ""}">${icons ? icons[k] + " " : ""}${v}</button>`).join("")}</div>`;
     $("#app").innerHTML = `
-      ${S.health && !S.health.tmdb ? `<div class="banner">⚠ ${t.offline}</div>` : ""}
+      ${tmdbBanner()}
       <section class="hero">
         <div>
           <div class="ctx-chips">
@@ -256,6 +291,7 @@
         <button class="btn btn-ghost btn-xl" id="btnLucky">🎲 ${t.lucky}</button>
       </div>
       <section id="results"></section>`;
+    bindTmdbSetup();
     bindDiscover();
     const cached = tv ? S.tvResults : S.results;
     if (cached) renderResults(cached); else autoRecommend();
