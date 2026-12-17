@@ -22,7 +22,7 @@ from scipy import sparse
 import scipy.sparse.linalg  # noqa: F401
 
 from . import config
-from .context import genre_share, mood_keyword_hit, mood_keyword_ids, taste_genre_factor
+from .context import genre_share, is_superhero, mood_keyword_hit, mood_keyword_ids, taste_genre_factor
 from .engine import pct_rank, weighted_rating
 from .filters import Filters, provider_ids
 from .tmdb import img
@@ -240,29 +240,37 @@ class TVRecommender:
             vecs.append(v)
             ws.append(w)
             um["films"].append({"tmdb_id": int(s["tmdb_id"]), "title": s.get("title") or m.get("title"), "weight": w, "vec": v})
+        wl_w = min(0.15, 2.0 / max(1, len(p["watchlist"]))) if p["watchlist"] else 0.0
         for s in p["watchlist"].values():
             um["watchlist"].add(int(s["tmdb_id"]))
             if s.get("meta"):
                 vecs.append(self._vec(s["meta"]))
-                ws.append(0.25)
+                ws.append(wl_w)
         if vecs:
             t = sparse.csr_matrix(np.asarray(sparse.vstack(vecs).T @ np.array(ws)).reshape(1, -1))
             n = sparse.linalg.norm(t)
             um["taste"] = t / n if n > 0 else None
-        # how often each genre appears in what you watch: TV history, or your Letterboxd films if that is small
+        # how often each genre / superhero appears in what you watch: TV history, or your Letterboxd films if that is small
         gl = [movie_genres((s.get("meta") or {}).get("genres") or []) for s in p["shows"].values()]
         share = genre_share(gl)
-        if not share:
+        sh_cnt = sum(1 for s in p["shows"].values() if is_superhero(s.get("title") or (s.get("meta") or {}).get("title"),
+                                                                    (s.get("meta") or {}).get("keywords")))
+        sh_share = (sh_cnt / len(p["shows"])) if len(p["shows"]) >= 15 else None
+        if not share or sh_share is None:
             try:
                 from . import letterboxd as lb
                 from .context import normalize_genres
                 lp = lb.load_profile(pid)
                 if lp:
-                    share = genre_share([normalize_genres((f.get("meta") or {}).get("genres") or [])
-                                         for f in lp.get("films", {}).values()])
+                    lfilms = list(lp.get("films", {}).values())
+                    if not share:
+                        share = genre_share([normalize_genres((f.get("meta") or {}).get("genres") or []) for f in lfilms])
+                    if sh_share is None and len(lfilms) >= 15:
+                        sh_share = sum(1 for f in lfilms if is_superhero(f.get("title"))) / len(lfilms)
             except Exception:
-                share = {}
+                pass
         um["genre_share"] = share
+        um["superhero_share"] = sh_share
         um["films"].sort(key=lambda f: -f["weight"])
         return um
 
@@ -286,7 +294,7 @@ class TVRecommender:
             return {"items": [], "offline": True}
         um = self.build_user(profile_id)
         ctx = self.e.context.build(mood, strategy, device, companion, hour, weekday, month, weather)
-        ctx["discovery"], ctx["seed"] = discovery, seed
+        ctx["discovery"], ctx["seed"], ctx["only_watchlist"] = discovery, seed, f.only_watchlist
         from .recommender import apply_genre_override
         apply_genre_override(ctx, f)
         recent_list = [int(x) for x in list(recent)[-80:]]
@@ -310,11 +318,11 @@ class TVRecommender:
                 if sid not in wg_ids:
                     wg_ids.append(sid)
         WG = ",".join(wg_ids)
-        mv = 40 if f.countries else 200
+        mv = 10 if f.providers else (40 if f.countries else 200)
         rnd = max(0, min(int(round_ or 0), 10))
         tasks, meta = [], []
         seeds = [x for x in um["films"] if x["weight"] > 0]
-        seeds = (seeds[8 * rnd:8 * rnd + 8] or seeds[:8]) if rnd else seeds[:8]
+        seeds = (seeds[12 * rnd:12 * rnd + 12] or seeds[:12]) if rnd else seeds[:12]
         for fl in seeds:
             tasks.append(self.tmdb.tv_recommendations(fl["tmdb_id"]))
             meta.append(("tmdb_rec", fl["title"]))
@@ -358,7 +366,7 @@ class TVRecommender:
         pool = {}
         for (src, seed), res in zip(meta, results):
             for r in res or []:
-                if r["id"] in excl or (r.get("vote_count") or 0) < (10 if (f.countries or f.providers or f.runtime_mode == "short") else 30):
+                if r["id"] in excl or (r.get("vote_count") or 0) < (5 if f.providers else (10 if (f.countries or f.runtime_mode == "short") else 30)):
                     continue
                 if set(r.get("genre_ids") or []) & {10763, 10767, 10764, 10766}:
                     continue
@@ -414,7 +422,7 @@ class TVRecommender:
                     if g not in c["genres"] and kws & set(words):
                         c["genres"] = c["genres"] + [g]
         best = [c for c in best if f.check(c, strict=True, tv=True)]
-        best = [c for c in best if (self._eff(c) or 7) >= 6.0 or "watchlist" in c["sources"]]
+        best = [c for c in best if (self._eff(c) or 7) >= 6.0 or (f.only_watchlist and "watchlist" in c["sources"])]
         if not best:
             return {"items": [], "context": ctx}
         self._score(best, um, ctx)
@@ -448,10 +456,11 @@ class TVRecommender:
         V = sparse.vstack([self.e.vectorize(c["genres"], c["overview"]) for c in cands]).tocsr()
         quality = pct_rank(weighted_rating([c["vote_average"] for c in cands], [c["vote_count"] for c in cands], m=150, c=7.0))
         pop = pct_rank([math.log1p(c["popularity"] or 0) for c in cands])
-        ext = pct_rank([min(len(c["seeds"]), 3) / 3 + (0.2 if "discover" in c["sources"] else 0) for c in cands])
+        ext = pct_rank([min(len(c["seeds"]), 3) / 3 + (0.15 if "discover" in c["sources"] else 0) for c in cands])
+        seed_sig = pct_rank([min(len(c["seeds"]), 4) / 4 for c in cands])
         if um["taste"] is not None:
             cb_raw = np.asarray((V @ um["taste"].T).todense()).ravel()
-            base = 0.45 * pct_rank(cb_raw) + 0.25 * ext + 0.22 * quality + 0.08 * pop
+            base = 0.56 * pct_rank(cb_raw) + 0.24 * seed_sig + 0.17 * quality + 0.03 * pop
         else:
             cb_raw = np.zeros(len(cands))
             base = 0.55 * quality + 0.25 * pop + 0.2 * ext
@@ -460,11 +469,12 @@ class TVRecommender:
         for k, c in enumerate(cands):
             reasons = []
             b = base[k]
-            if c["tmdb_id"] in um["watchlist"] or "watchlist" in c["sources"]:
-                b += 0.15
+            in_wl = c["tmdb_id"] in um["watchlist"] or "watchlist" in c["sources"]
+            if in_wl:
+                b += 0.04
                 reasons.append(("watchlist", None))
             eff = self._eff(c)
-            if eff is not None and eff < 6.5 and "watchlist" not in c["sources"]:
+            if eff is not None and eff < 6.5 and not (in_wl and ctx.get("only_watchlist")):
                 b *= 0.4 if eff < 6.0 else 0.75
             mult, ctx_reasons = self.e.context.score(ctx, c["genres"], None, c["year"])
             ep = c.get("episode_runtime")
@@ -494,14 +504,17 @@ class TVRecommender:
                 age = (len(rec_idx) - 1 - rec_idx[c["tmdb_id"]]) / total_r
                 final *= 0.25 + 0.60 * age
             final *= taste_genre_factor(um.get("genre_share"), c["genres"], ctx.get("chosen_genres", ()))
+            sh_share = um.get("superhero_share")
+            if sh_share is not None and sh_share < 0.04 and is_superhero(c.get("title"), c.get("kw")):
+                final *= 0.55
             mood = ctx.get("effective_mood")
             if mood_keyword_ids(mood):
                 if c.get("mood_kw") or mood_keyword_hit(mood, c.get("kw")):
-                    final *= 1.5 if mood == "sad" else 1.3
+                    final *= 1.5 if mood in ("sad", "angry") else 1.3
                     c_r = ("tearjerker", None) if mood == "sad" else ("mood_kw", mood)
                     reasons.insert(0, c_r)
                 else:
-                    final *= 0.8 if mood == "sad" else 0.92
+                    final *= 0.8 if mood in ("sad", "angry") else 0.92
             # TMDB lumps "Sci-Fi & Fantasy" together: fantasy romances (K-dramas etc.) are not "thought-provoking"
             if mood == "thoughtful":
                 if "Fantasy" in c["genres"]:

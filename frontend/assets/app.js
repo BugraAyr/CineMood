@@ -28,9 +28,13 @@
   const T = () => I18N[S.lang];
   const $ = (s, el = document) => el.querySelector(s);
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const MOOD_EMOJI = { funny: "😂", happy: "😄", sad: "🥲", romantic: "💕", excited: "⚡", scared: "😱", relaxed: "🛋️", thoughtful: "🤔",
-    nostalgic: "📼", stressed: "😮‍💨", bored: "🥱", angry: "😤", adventurous: "🧭", normal: "🎬" };
-  const LIFT_MOODS = ["sad", "stressed", "bored", "angry"];
+  const MOOD_EMOJI = { funny: "😂", happy: "☀️", relaxed: "🛋️", romantic: "💕", sad: "🥲", nostalgic: "📼",
+    thoughtful: "🤔", bored: "🕵️", excited: "⚡", angry: "🔥", scared: "😱", normal: "🎬" };
+  const MOOD_COLOR = { funny: "#f59e0b", happy: "#fbbf24", relaxed: "#34d399", romantic: "#f43f5e", sad: "#60a5fa", nostalgic: "#fb923c",
+    thoughtful: "#a78bfa", bored: "#38bdf8", excited: "#f97316", angry: "#ef4444", scared: "#c084fc", normal: "#94a3b8" };
+  const MOOD_ALIAS = { stressed: "relaxed", adventurous: "excited" };
+  if (MOOD_ALIAS[S.mood]) { S.mood = MOOD_ALIAS[S.mood]; store.set("mood", S.mood); }
+  const LIFT_MOODS = ["sad", "bored", "angry"];
   const DEVICE_ICON = { phone: "📱", tablet: "📲", desktop: "💻", tv: "📺" };
   const COMP_ICON = { alone: "🙋", partner: "💑", friends: "👯", family: "👨‍👩‍👧" };
   const ALL_GENRES = ["Action", "Adventure", "Animation", "Comedy", "Crime", "Documentary", "Drama", "Family", "Fantasy", "History",
@@ -269,7 +273,7 @@
 
       <h2 class="section-title"><span class="num">1</span>${t.mood_title}</h2>
       <div class="mood-grid">${Object.keys(t.moods).map(m => `
-        <button class="mood ${S.mood === m ? "on" : ""}" data-mood="${m}">
+        <button class="mood ${S.mood === m ? "on" : ""}" data-mood="${m}" style="--mc:${MOOD_COLOR[m] || "#a78bfa"}">
           <span class="emo">${MOOD_EMOJI[m]}</span><b>${t.moods[m][0]}</b><small>${t.moods[m][1]}</small></button>`).join("")}
       </div>
       <div id="strategyBox" style="margin-bottom:18px;${LIFT_MOODS.includes(S.mood) ? "" : "display:none"}">

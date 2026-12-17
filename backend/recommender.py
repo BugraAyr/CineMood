@@ -11,8 +11,8 @@ from scipy import sparse
 import scipy.sparse.linalg  # noqa: F401
 
 from . import letterboxd as lb
-from .context import (BAD_PRIMARY, GENRE_NAME_TO_ID, TMDB_GENRE_IDS, genre_share, mood_fit, mood_keyword_hit,
-                      mood_keyword_ids, normalize_genres, taste_genre_factor)
+from .context import (BAD_PRIMARY, GENRE_NAME_TO_ID, TMDB_GENRE_IDS, genre_share, is_superhero, mood_fit,
+                      mood_keyword_hit, mood_keyword_ids, normalize_genres, taste_genre_factor)
 from .engine import Engine, pct_rank, weighted_rating
 from .filters import Filters, provider_ids
 from .tmdb import TMDB, img
@@ -59,6 +59,7 @@ class UserModel:
         self.n_cf = 0
         self.median_year = None
         self.genre_share = {}      # genre -> share of the user's history (empty if too small)
+        self.superhero_share = None  # fraction of watched films that are superhero movies (None if history too small)
 
     @property
     def has_profile(self):
@@ -264,6 +265,8 @@ class Recommender:
             g.n_cf = min(m.n_cf for m in members if m.cf_vec is not None)
         years = [m.median_year for m in members if m.median_year]
         g.median_year = int(np.mean(years)) if years else None
+        shs = [m.superhero_share for m in members if m.superhero_share is not None]
+        g.superhero_share = float(np.mean(shs)) if shs else None
         g.films.sort(key=lambda f: -f["weight"])
         return g
 
@@ -271,7 +274,7 @@ class Recommender:
         key = None
         if profile_id:
             p = self.get_profile(profile_id)
-            key = (profile_id, p.get("updated") if p else None, len(p["films"]) if p else 0)
+            key = (profile_id, p.get("updated") if p else None, len(p["films"]) if p else 0, len(p["watchlist"]) if p else 0)
             cache = getattr(self, "_um_cache", {})
             if key in cache:
                 return cache[key]
@@ -330,11 +333,12 @@ class Recommender:
                 weights.append(w)
                 um.films.append({"tmdb_id": tid, "title": f.get("title"), "rating": r, "liked": f.get("liked"),
                                  "weight": w, "vec": vec})
+        wl_w = min(0.15, 2.0 / max(1, len(um.watchlist))) if um.watchlist else 0.0
         for tid, w in um.watchlist.items():
             vec, _ = self._film_vec(tid, w.get("meta"))
             if vec is not None:
                 vecs.append(vec)
-                weights.append(0.25)
+                weights.append(wl_w)
         if vecs:
             M = sparse.vstack(vecs)
             t = sparse.csr_matrix(np.asarray(M.T @ np.array(weights)).reshape(1, -1))
@@ -345,10 +349,15 @@ class Recommender:
             um.n_cf = len(ml_pairs)
         um.median_year = int(np.median(years)) if years else None
         gl = []
+        sh_cnt = 0
         for f in entries:
             row = e.row_by_tmdb(int(f["tmdb_id"]))
             gl.append(list(row["genre_list"]) if row is not None else normalize_genres((f.get("meta") or {}).get("genres") or []))
+            kw = list(row["kw"]) if row is not None else []
+            if is_superhero(f.get("title"), kw):
+                sh_cnt += 1
         um.genre_share = genre_share(gl)
+        um.superhero_share = (sh_cnt / len(entries)) if len(entries) >= 15 else None
         um.films.sort(key=lambda f: -f["weight"])
         return um
 
@@ -412,7 +421,7 @@ class Recommender:
             return []
         tasks, meta = [], []
         seeds = [x for x in um.films if x["weight"] > 0]
-        seeds = (seeds[8 * rnd:8 * rnd + 8] or seeds[:8]) if rnd else seeds[:8]   # other favourites as seeds
+        seeds = (seeds[12 * rnd:12 * rnd + 12] or seeds[:12]) if rnd else seeds[:12]   # more favourite seeds -> stronger personalisation
         if f.only_watchlist:
             seeds = []
         for x in seeds:
@@ -427,7 +436,7 @@ class Recommender:
         extra = f.tmdb_params()
         if f.exclude_genres:
             extra["without_genres"] = ",".join(str(GENRE_NAME_TO_ID[g]) for g in f.exclude_genres if g in GENRE_NAME_TO_ID)
-        mv = 20 if f.runtime_mode == "short" else (25 if f.countries else (100 if (f.providers or f.active) else 300))
+        mv = 15 if (f.runtime_mode == "short" or f.providers) else (25 if f.countries else (100 if f.active else 300))
         k = 5 if (f.active or ctx["boost"]) else 3
         # every "recommend different" round digs deeper but KEEPS the earlier pages (cached), so titles that were
         # on page 1 but not shown yet are never lost; capped at 15 pages
@@ -525,8 +534,8 @@ class Recommender:
         V = sparse.vstack(vecs).tocsr()
         quality = pct_rank(weighted_rating([c["vote_average"] for c in cands], [c["vote_count"] for c in cands]))
         pop = pct_rank([math.log1p(c["popularity"] or 0) if not _nan(c["popularity"]) else 0 for c in cands])
-        ext = np.array([min(len(c["seeds"]), 3) / 3 + (0.2 if "discover" in c["sources"] else 0) for c in cands])
-        ext = pct_rank(ext)
+        ext = pct_rank([min(len(c["seeds"]), 3) / 3 + (0.15 if "discover" in c["sources"] else 0) for c in cands])
+        seed_sig = pct_rank([min(len(c["seeds"]), 4) / 4 for c in cands])
 
         if um.has_profile and um.taste is not None:
             cb_raw = np.asarray((V @ um.taste.T).todense()).ravel()
@@ -537,10 +546,12 @@ class Recommender:
             rows = np.array([c["row"] if c["row"] is not None else 0 for c in cands])
             cf_raw = e.cf_predict_rows(rows, um.cf_vec)
             cf_raw[[c["row"] is None for c in cands]] = np.nan
-            cf = np.where(np.isnan(cf_raw), 0.5, pct_rank(np.nan_to_num(cf_raw, nan=np.nanmean(cf_raw) if np.isfinite(cf_raw).any() else 3)))
+            # for newer TMDB films outside the MovieLens matrix, fall back to personal taste (cb) rather than flat 0.5
+            cf_valid = pct_rank(np.nan_to_num(cf_raw, nan=np.nanmean(cf_raw) if np.isfinite(cf_raw).any() else 3))
+            cf = np.where(np.isnan(cf_raw), cb, cf_valid)
             conf = min(1.0, um.n_cf / 25) if um.cf_vec is not None else 0.0
-            w_cf, w_cb = 0.30 * conf, 0.35 + 0.30 * (1 - conf)
-            base = w_cf * cf + w_cb * cb + 0.10 * ext + 0.22 * quality + 0.03 * pop
+            w_cf, w_cb = 0.28 * conf, 0.39 + 0.28 * (1 - conf)
+            base = w_cf * cf + w_cb * cb + 0.16 * seed_sig + 0.15 * quality + 0.02 * pop
         else:
             cb_raw = np.zeros(n)
             cf_raw = np.full(n, np.nan)
@@ -556,14 +567,14 @@ class Recommender:
         for k, c in enumerate(cands):
             reasons = []
             b = base[k]
-            if c["tmdb_id"] in um.watchlist or "watchlist" in c["sources"]:
-                b += 0.15
+            in_wl = c["tmdb_id"] in um.watchlist or "watchlist" in c["sources"]
+            if in_wl:
+                b += 0.04
                 reasons.append(("watchlist", None))
             if um.median_year and c["year"]:
                 b *= 1 - 0.12 * min(1, abs(c["year"] - um.median_year) / 30)
-            in_wl = c["tmdb_id"] in um.watchlist or "watchlist" in c["sources"]
             eff = self.effective_rating(c)
-            if not in_wl and eff is not None:              # poorly rated films sink (IMDb preferred over thin TMDB votes)
+            if not (in_wl and ctx.get("only_watchlist")) and eff is not None:  # poorly rated films sink
                 if eff < 6.0:
                     b *= 0.35
                 elif eff < 6.5:
@@ -573,13 +584,17 @@ class Recommender:
             mult, ctx_reasons = e.context.score(ctx, c["genres"], c["runtime"], c["year"])
             final = b * mult
             final *= taste_genre_factor(getattr(um, "genre_share", None), c["genres"], ctx.get("chosen_genres", ()))
+            # superhero / comic-book franchise gate: if the user rarely watches superhero films, don't flood their list
+            sh_share = getattr(um, "superhero_share", None)
+            if sh_share is not None and sh_share < 0.04 and is_superhero(c.get("title"), c.get("kw")):
+                final *= 0.55
             mood = ctx.get("effective_mood")
             if mood_keyword_ids(mood):   # keywords show the film really delivers the mood (e.g. "sad" = makes you cry)
                 if c.get("mood_kw") or mood_keyword_hit(mood, c.get("kw")):
-                    final *= 1.5 if mood == "sad" else 1.3
+                    final *= 1.5 if mood in ("sad", "angry") else 1.3
                     ctx_reasons = [("tearjerker", None) if mood == "sad" else ("mood_kw", mood)] + ctx_reasons
                 else:
-                    final *= 0.8 if mood == "sad" else 0.92
+                    final *= 0.8 if mood in ("sad", "angry") else 0.92
             rec_idx = ctx.get("recent_idx") or {}
             if c["tmdb_id"] in rec_idx:
                 total_r = max(1, len(rec_idx) - 1)
@@ -657,10 +672,10 @@ class Recommender:
         return tiers[1]
 
     @staticmethod
-    def _cap_watchlist(cands, n, in_wl, share=0.4):
-        """A big watchlist must not fill the whole list (same films every time): at most ~40 % of the
-        results come from it, unless there are not enough other films."""
-        cap = max(2, int(round(n * share)))
+    def _cap_watchlist(cands, n, in_wl, share=0.15):
+        """A big watchlist must not dominate normal discovery: at most ~15 % of the results
+        (2–3 films out of 19) come from it unless there are not enough other films."""
+        cap = max(1, int(round(n * share)))
         ranked = sorted(cands, key=lambda c: -c["score"])
         wl = [c for c in ranked if in_wl(c)]
         other = [c for c in ranked if not in_wl(c)]
@@ -700,7 +715,7 @@ class Recommender:
         f.region = region
         um = self.build_group([profile_id, partner_id]) if partner_id else self.build_user(profile_id, ml_user_id)
         ctx = e.context.build(mood, strategy, device, companion, hour, weekday, month, weather)
-        ctx["discovery"], ctx["seed"] = discovery, seed
+        ctx["discovery"], ctx["seed"], ctx["only_watchlist"] = discovery, seed, f.only_watchlist
         apply_genre_override(ctx, f)
         recent_list = [int(x) for x in list(recent)[-80:]]
         ctx["recent"] = set(recent_list)
@@ -755,7 +770,7 @@ class Recommender:
         pool = dict(sorted(pool.items(), key=lambda kv: -kv[1]["_pre"])[:(300 if (f.active or rnd) else 160)])
 
         # ---- 2) live TMDB pool  (short films / small countries / one service have far fewer votes)
-        min_votes = 10 if (f.runtime_mode == "short" or f.countries or f.providers) else 50
+        min_votes = 5 if f.providers else (10 if (f.runtime_mode == "short" or f.countries) else 50)
         for c in await self._external_candidates(um, ctx, lang, f, rnd):
             if c["tmdb_id"] in excl or not f.check(c):
                 continue
@@ -823,9 +838,9 @@ class Recommender:
         if self.tmdb.available:
             self._score(best, um, ctx)
         best = [c for c in best if f.check(c, strict=self.tmdb.available)]
-        # hard floor: clearly weak films are never shown (watchlist excepted) - fewer results beat bad ones
-        best = [c for c in best if (self.effective_rating(c) or 7) >= 6.0 or "watchlist" in c["sources"]
-                or c["tmdb_id"] in um.watchlist]
+        # hard floor: clearly weak films are never shown (unless only_watchlist) - fewer results beat bad ones
+        best = [c for c in best if (self.effective_rating(c) or 7) >= 6.0
+                or (f.only_watchlist and ("watchlist" in c["sources"] or c["tmdb_id"] in um.watchlist))]
         if f.min_rating:
             best = [c for c in best if (self.effective_rating(c) or c["vote_average"] or 0) >= f.min_rating]
         best = self._mood_gate(best, ctx, n)

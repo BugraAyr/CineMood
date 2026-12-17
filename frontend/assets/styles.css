@@ -79,16 +79,29 @@ main { position: relative; z-index: 1; max-width: 1320px; margin: 0 auto; paddin
 /* ---------------- sections ---------------- */
 .section-title { font-size: 22px; font-weight: 800; letter-spacing: -.02em; margin: 0 0 16px; display: flex; align-items: center; gap: 10px; }
 .section-title .num { width: 28px; height: 28px; border-radius: 9px; background: var(--grad); display: grid; place-items: center; font-size: 13px; }
-.mood-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; margin-bottom: 18px; }
-.mood { position: relative; text-align: left; padding: 16px; border-radius: 16px; background: var(--card); border: 1px solid var(--line);
-  transition: transform .18s, border-color .2s, background .2s; overflow: hidden; }
-.mood:hover { transform: translateY(-3px); border-color: rgba(255,255,255,.16); }
-.mood .emo { font-size: 28px; line-height: 1; margin-bottom: 10px; display: block; }
-.mood b { display: block; font-size: 15px; } .mood small { color: var(--muted); font-size: 12px; }
-.mood.on { background: linear-gradient(160deg, rgba(139,92,246,.28), rgba(255,107,107,.14)); border-color: rgba(167,139,250,.65);
-  box-shadow: 0 10px 30px rgba(139,92,246,.2); }
-.mood.on::after { content: "✓"; position: absolute; top: 10px; right: 12px; width: 22px; height: 22px; border-radius: 50%; background: var(--grad);
-  display: grid; place-items: center; font-size: 12px; font-weight: 800; }
+.mood-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; margin-bottom: 18px; }
+@media (max-width: 1080px) { .mood-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (max-width: 720px) { .mood-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 480px) { .mood-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.mood { --mc: #a78bfa; position: relative; text-align: left; padding: 16px 15px 15px; border-radius: 18px;
+  background: linear-gradient(160deg, rgba(255,255,255,.035), rgba(255,255,255,.01)), var(--card);
+  border: 1px solid var(--line); transition: transform .2s ease, border-color .2s ease, background .2s ease, box-shadow .2s ease; overflow: hidden; }
+.mood::before { content: ""; position: absolute; inset: 0; background: radial-gradient(circle at 18% 12%, color-mix(in srgb, var(--mc) 22%, transparent), transparent 65%);
+  opacity: 0; transition: opacity .25s ease; pointer-events: none; }
+.mood:hover { transform: translateY(-3px); border-color: color-mix(in srgb, var(--mc) 55%, rgba(255,255,255,.15));
+  box-shadow: 0 12px 28px rgba(0,0,0,.35); }
+.mood:hover::before { opacity: .85; }
+.mood .emo { position: relative; width: 42px; height: 42px; border-radius: 13px; background: color-mix(in srgb, var(--mc) 14%, rgba(255,255,255,.04));
+  border: 1px solid color-mix(in srgb, var(--mc) 26%, transparent); display: grid; place-items: center; font-size: 22px; line-height: 1; margin-bottom: 12px; transition: transform .2s ease; }
+.mood:hover .emo { transform: scale(1.06); }
+.mood b { position: relative; display: block; font-size: 14.5px; letter-spacing: -.01em; margin-bottom: 3px; }
+.mood small { position: relative; display: block; color: var(--muted); font-size: 12px; line-height: 1.35; }
+.mood.on { border-color: color-mix(in srgb, var(--mc) 75%, #fff);
+  box-shadow: 0 12px 32px color-mix(in srgb, var(--mc) 24%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--mc) 30%, transparent); }
+.mood.on::before { opacity: 1; }
+.mood.on .emo { background: color-mix(in srgb, var(--mc) 26%, rgba(255,255,255,.06)); border-color: color-mix(in srgb, var(--mc) 55%, transparent); }
+.mood.on::after { content: "✓"; position: absolute; top: 11px; right: 11px; width: 22px; height: 22px; border-radius: 50%; background: var(--mc);
+  color: #0b0b12; display: grid; place-items: center; font-size: 12px; font-weight: 900; box-shadow: 0 4px 12px rgba(0,0,0,.35); }
 
 .controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin: 8px 0 22px; }
 .control { padding: 14px 16px; border-radius: 16px; background: var(--card); border: 1px solid var(--line); }

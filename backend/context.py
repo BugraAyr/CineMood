@@ -49,20 +49,19 @@ def normalize_genres(genres):
 MOODS = {
     #  key          core genres (must hit one)                                  extra genres                     avoid                                          lift-to
     "funny":       (["Comedy"],                                                 ["Animation", "Family"],          ["Horror", "War", "Thriller"], None),
-    "happy":       (["Comedy", "Animation", "Family"],                          ["Adventure", "Romance", "Music"], ["Horror", "War", "Thriller"], None),
-    "sad":         (["Drama", "Romance"],                                       ["Music", "War", "History"],      ["Horror", "Action", "Thriller", "Science Fiction", "Fantasy", "Comedy", "Animation"], "happy"),
+    "happy":       (["Family", "Music", "Comedy"],                              ["Animation", "Romance", "Adventure"], ["Horror", "War", "Thriller"], None),
+    "relaxed":     (["Comedy", "Documentary", "Animation"],                     ["Romance", "Family", "Fantasy"], ["Horror", "War", "Thriller", "Crime", "Action"], None),
     "romantic":    (["Romance"],                                                ["Comedy", "Drama"],              ["Horror", "War", "Documentary", "Thriller", "Action", "Crime"], None),
-    "excited":     (["Action", "Adventure", "Thriller", "Science Fiction"],     ["Fantasy"],                      ["Documentary"], None),
-    "scared":      (["Horror"],                                                 ["Thriller", "Mystery"],          ["Family", "Animation", "Documentary", "Comedy", "Action", "Adventure"], None),
-    "relaxed":     (["Comedy", "Animation", "Family"],                          ["Fantasy", "Romance", "Documentary"], ["Horror", "War", "Thriller", "Crime"], None),
-    "thoughtful":  (["Drama", "Science Fiction", "Mystery", "Documentary"],     ["History"],                      [], None),
+    "sad":         (["Drama", "Romance"],                                       ["Music", "War", "History"],      ["Horror", "Action", "Thriller", "Science Fiction", "Fantasy", "Comedy", "Animation"], "happy"),
     "nostalgic":   (["Family", "Animation", "Adventure", "Comedy"],             ["Music", "Fantasy"],             ["Horror"], None),
-    "stressed":    (["Comedy", "Animation", "Family"],                          ["Romance"],                      ["Horror", "Thriller", "War", "Crime"], "relaxed"),
-    "bored":       (["Mystery", "Thriller", "Science Fiction", "Crime"],        ["Adventure"],                    ["Documentary"], "excited"),
+    "thoughtful":  (["Drama", "Science Fiction", "Mystery", "Documentary"],     ["History"],                      [], None),
+    "bored":       (["Mystery"],                                                ["Thriller", "Science Fiction", "Crime"], ["Documentary", "Family", "Animation", "Music"], "excited"),
+    "excited":     (["Action", "Adventure", "Thriller", "Science Fiction"],     ["Fantasy", "Western"],           ["Documentary"], None),
     "angry":       (["Action", "Crime", "Thriller"],                            [],                               ["Romance"], "relaxed"),
-    "adventurous": (["Adventure", "Fantasy", "Western"],                        ["Action", "War"],                ["Documentary"], None),
+    "scared":      (["Horror"],                                                 ["Thriller", "Mystery"],          ["Family", "Animation", "Documentary", "Comedy", "Action", "Adventure"], None),
     "normal":      ([], [], [], None),
 }
+MOOD_ALIASES = {"stressed": "relaxed", "adventurous": "excited"}
 # a film whose *primary* (first-listed) genre is one of these feels wrong for the mood even if a core genre appears later
 BAD_PRIMARY = {
     "funny": {"Drama", "Thriller", "Crime", "Horror", "War", "History", "Documentary", "Mystery"},
@@ -75,7 +74,8 @@ BAD_PRIMARY = {
     "sad": {"Crime", "Thriller", "Mystery", "Action", "Horror", "Science Fiction", "Comedy", "Adventure"},
     "excited": {"Drama", "Romance", "Documentary", "Music"},
     "adventurous": {"Drama", "Romance", "Documentary"},
-    "angry": {"Romance", "Family", "Animation", "Music"},
+    "angry": {"Romance", "Family", "Animation", "Music", "Comedy", "Drama"},
+    "bored": {"Drama", "Comedy", "Romance", "Animation", "Family", "Documentary", "Music", "War", "History"},
 }
 # Mood "feel" keywords (TMDB keyword name -> id, ids verified in the TMDB keyword data).
 # Genres alone are too coarse (a crime drama is not a "sad" film, a romance-thriller is not "romantic"):
@@ -85,14 +85,14 @@ MOOD_KEYWORDS = {
     "funny": {"slapstick": 9253, "parody": 9755, "spoof": 11931, "satire": 8201, "black comedy": 236998, "screwball comedy": 155457, "mockumentary": 11800, "stand-up comedy": 9716, "buddy comedy": 167541, "farce": 10280, "dark comedy": 10123},
     "happy": {"underdog": 240, "celebration": 33648, "wedding": 13027, "musical": 4344, "dancing": 246, "singing": 12990, "optimism": 895, "coming of age": 10683, "road trip": 7312, "talking animal": 11477},
     "romantic": {"love at first sight": 699, "first love": 157303, "love triangle": 128, "romantic comedy": 9799, "lovers": 4663, "falling in love": 13072, "soulmates": 815, "forbidden love": 3691, "wedding": 13027, "new love": 1605, "love letter": 3452, "marriage proposal": 1459, "star crossed lovers": 165086},
-    "excited": {"chase": 3713, "car chase": 15483, "shootout": 10950, "heist": 10051, "explosion": 14601, "martial arts": 779, "race against time": 4776, "bomb": 258, "escape": 10685, "hostage": 1562, "assassin": 782, "spy": 470, "bank robbery": 15363, "rescue": 10084, "superhero": 9715, "mission": 10364, "one man army": 13116, "showdown": 797},
+    "excited": {"chase": 3713, "car chase": 15483, "shootout": 10950, "heist": 10051, "explosion": 14601, "martial arts": 779, "race against time": 4776, "bomb": 258, "escape": 10685, "hostage": 1562, "assassin": 782, "spy": 470, "bank robbery": 15363, "rescue": 10084, "superhero": 9715, "mission": 10364, "one man army": 13116, "showdown": 797, "treasure hunt": 6956, "quest": 207372, "expedition": 1963, "exploration": 4759, "survival": 10349},
     "scared": {"haunted house": 3358, "ghost": 162846, "demon": 15001, "possession": 9712, "supernatural": 6152, "slasher": 12339, "serial killer": 10714, "monster": 1299, "zombie": 12377, "vampire": 3133, "exorcism": 2626, "witch": 616, "paranormal": 9853, "creature": 13031, "found footage": 163053, "haunting": 10224, "evil spirit": 10114, "cult": 6158, "psychological thriller": 12565, "home invasion": 14903, "survival horror": 50009},
     "relaxed": {"small town": 1415, "nature": 18330, "countryside": 548, "cooking": 1918, "vacation": 6876, "beach": 966, "summer": 13088, "village": 5331, "road trip": 7312, "slice of life": 9914},
     "thoughtful": {"philosophy": 490, "existentialism": 181324, "identity": 1284, "memory": 10937, "artificial intelligence": 310, "time travel": 4379, "dystopia": 4565, "moral dilemma": 198423, "consciousness": 161219, "society": 3679, "alienation": 7368, "religion": 11001, "human nature": 206706, "utopia": 3469, "social commentary": 11479, "surrealism": 9887, "nonlinear timeline": 157171},
     "nostalgic": {"1980s": 208289, "1970s": 1228, "1960s": 208992, "1950s": 208611, "childhood": 157955, "nostalgia": 5609, "coming of age": 10683, "summer camp": 5767, "high school": 6270, "teenager": 13130, "childhood friends": 160246, "growing up": 9825, "adolescence": 704, "first love": 157303, "small town": 1415},
     "stressed": {"talking animal": 11477, "holiday": 65, "christmas": 207317, "vacation": 6876, "beach": 966, "musical": 4344, "fairy tale": 3205},
-    "bored": {"plot twist": 11422, "whodunit": 12570, "puzzle": 9228, "nonlinear timeline": 157171, "conspiracy": 10410, "heist": 10051, "detective": 703, "investigation": 5340, "time loop": 10854, "time travel": 4379, "surprise ending": 11541, "murder mystery": 207046},
-    "angry": {"revenge": 9748, "vengeance": 232766, "vigilante": 7002, "justice": 15108, "corruption": 417, "betrayal": 10085, "one man army": 13116, "rage": 14837, "retribution": 162388, "police corruption": 11734, "prison": 378, "rebellion": 11196, "injustice": 163119, "bully": 10624},
+    "bored": {"plot twist": 11422, "whodunit": 12570, "puzzle": 9228, "nonlinear timeline": 157171, "conspiracy": 10410, "detective": 703, "investigation": 5340, "time loop": 10854, "surprise ending": 11541, "murder mystery": 207046, "psychological thriller": 12565, "amnesia": 1453},
+    "angry": {"revenge": 9748, "vengeance": 232766, "vigilante": 7002, "retribution": 162388, "rage": 14837, "betrayal": 10085, "one man army": 13116, "assassin": 782, "hitman": 2708, "kidnapping": 1930, "manhunt": 226499, "hostage": 1562},
     "adventurous": {"treasure": 1454, "treasure hunt": 6956, "quest": 207372, "expedition": 1963, "jungle": 10787, "island": 2041, "exploration": 4759, "map": 1969, "pirate": 12988, "journey": 189092, "sword and sorcery": 234213, "desert": 18034, "survival": 10349, "sea": 658, "kingdom": 4152, "dragon": 12554, "magic": 2343},
 }
 
@@ -100,7 +100,7 @@ MOOD_KEYWORDS = {
 def genre_share(genre_lists):
     """Share of the user's films that carry each genre ({} when the history is too small to judge)."""
     genre_lists = [g for g in genre_lists if g]
-    if len(genre_lists) < 40:
+    if len(genre_lists) < 20:
         return {}
     cnt = Counter(x for gl in genre_lists for x in set(gl))
     return {"_n": len(genre_lists), **{k: v / len(genre_lists) for k, v in cnt.items()}}
@@ -108,6 +108,23 @@ def genre_share(genre_lists):
 
 # genres that make up a whole "world" of their own: if you (almost) never watch them, they shouldn't fill your list
 NICHE_GENRES = ("Animation", "Documentary", "Music", "Western", "Horror", "Family", "TV Movie")
+SUPERHERO_KW = {
+    "superhero", "superhero team", "marvel cinematic universe (mcu)", "dc extended universe (dceu)",
+    "dc universe (dcu)", "based on comic", "marvel comics", "dc comics", "avengers", "spider-man", "x-men",
+}
+import re as _re
+SUPERHERO_TITLE_RE = _re.compile(
+    r"\b(avengers|spider-?man|örümcek-?adam|iron man|captain america|thor|deadpool|guardians of the galaxy|"
+    r"x-men|black panther|doctor strange|ant-man|aquaman|wonder woman|justice league|venom|shazam|eternals|"
+    r"black widow|wolverine|superman|supergirl|fantastic four|hulk|batman|joker|suicide squad|logan|morbius|"
+    r"madame web|kraven|thunderbolts|daredevil|punisher|flash|green lantern)\b", _re.I
+)
+
+
+def is_superhero(title=None, keywords=None):
+    if keywords and any(str(k).lower() in SUPERHERO_KW for k in keywords):
+        return True
+    return bool(title and SUPERHERO_TITLE_RE.search(str(title)))
 
 
 def taste_genre_factor(share, genres, chosen=()):
@@ -133,7 +150,8 @@ def mood_keyword_ids(mood):
 
 # genres that weaken (but don't rule out) a mood match, e.g. a crime drama is rarely a "sad" film
 SOFT_AVOID = {"sad": {"Crime", "Mystery"}, "romantic": {"Mystery"}, "funny": {"Crime"}, "happy": {"Crime", "Action"},
-              "relaxed": {"Action"}, "stressed": {"Action"}, "thoughtful": {"Action", "Crime"}}
+              "relaxed": {"Action"}, "thoughtful": {"Action", "Crime"},
+              "bored": {"Action", "Adventure"}, "angry": {"Adventure", "Fantasy", "Family", "Animation"}}
 POS_WEIGHT = (1.0, 0.75, 0.55, 0.45, 0.4)
 
 
@@ -151,6 +169,7 @@ SURVEY_MOOD_MAP = {"funny": "happy", "happy": "happy", "sad": "sad", "angry": "a
 
 
 def resolve_mood(mood, strategy="match"):
+    mood = MOOD_ALIASES.get(mood, mood)
     mood = mood if mood in MOODS else "normal"
     if strategy == "lift" and MOODS[mood][3]:
         mood = MOODS[mood][3]
@@ -368,7 +387,7 @@ class ContextScorer:
                     and not ctx.get("genre_override")):
                 m *= 0.8
             # concert films / music docs are not a mood match for story moods
-            if g and g <= {"Music", "Documentary"} and ctx["effective_mood"] not in ("happy", "nostalgic", "thoughtful"):
+            if g and g <= {"Music", "Documentary"} and ctx["effective_mood"] not in ("happy", "nostalgic", "thoughtful", "relaxed"):
                 m *= 0.5
         if ctx.get("genre_override") and g & set(ctx.get("mood_core") or []):
             m *= 1.6      # e.g. Drama filter + "funny" mood -> comedy-dramas first
@@ -376,7 +395,7 @@ class ContextScorer:
         if ctx["avoid"] and g & set(ctx["avoid"]):
             m *= 0.4
         if ctx["effective_mood"] == "nostalgic" and year:
-            m *= 1.15 if year < 2005 else 0.9
+            m *= 1.25 if year < 2005 else (0.95 if year < 2016 else 0.65)
         # mood (survey) ------------------------------------------------------
         sm = SURVEY_MOOD_MAP.get(ctx["effective_mood"])
         if sm:

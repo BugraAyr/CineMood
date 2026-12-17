@@ -36,7 +36,7 @@
 
 | Kategori | Neler Sunuyor? |
 |---|---|
-| 🎭 **13 Ruh Hâli & Strateji** | Eğlenceli, mutlu, hüzünlü, romantik, heyecanlı, gerilim, rahat, düşündürücü, nostaljik, stresli, sıkılmış, öfkeli, maceracı — üstelik **"Moduma eşlik et"** veya **"Modumu değiştir"** seçimiyle. |
+| 🎭 **12 Ruh Hâli & Strateji** | Komik, İyi Hisset, Rahat, Romantik, Duygusal, Nostaljik, Düşündürücü, Gizem & Sürpriz, Aksiyon & Macera, Gerilim & İntikam, Korku, Fark Etmez — üstelik **"Moduma eşlik et"** veya **"Modumu değiştir"** seçimiyle. |
 | 🌦️ **Canlı Bağlam Farkındalığı** | Günün dilimi, hafta içi/sonu, mevsim, **anlık hava durumu** (Open-Meteo, konum veya şehir), cihaz türü *(telefon / tablet / bilgisayar / TV)* ve eşlikçi *(tek / partner / arkadaş / aile)*. |
 | 🎞️ **Letterboxd & Dizi Profili** | Letterboxd kullanıcı adıyla hızlı bağlantı (resmi RSS) + tam geçmiş & watchlist için **ZIP/CSV dışa aktarım** yükleme. Diziler için CSV yükleme veya uygulama içi puanlama & izleme listesi. |
 | 💑 **Birlikte İzle (Watch Together)** | İki farklı Letterboxd profilini birleştirerek ikinizin de izlemediği, ortak zevkinize uyan filmleri öne çıkarır. |
@@ -93,10 +93,6 @@ python run.py
 Ardından tarayıcıda **[http://127.0.0.1:8000](http://127.0.0.1:8000)** adresini aç.
 
 > 💡 **Windows notu:** `scikit-surprise` derleme hatası verirse [Visual C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) kurabilir veya `conda install -c conda-forge scikit-surprise` kullanabilirsin.
-
-### 🪟 Windows'ta Tek Tıkla Başlatma
-- **`CineMood.bat`**: Çift tıkladığında sunucuyu (`venv` varsa otomatik kullanarak) başlatır ve hazır olunca tarayıcıyı kendiliğinden açar.
-- **`Masaustu-Kisayolu-Olustur.bat`**: Bir kez çalıştırıldığında masaüstüne CineMood simgesi ekler.
 
 ---
 
