@@ -10,7 +10,8 @@
   <img src="https://img.shields.io/badge/Hybrid_ML-SVD_%2B_TF--IDF_%2B_MMR-8B5CF6?style=for-the-badge" alt="Hybrid ML" />
   <img src="https://img.shields.io/badge/PWA-Mobile_Ready-3DDC84?style=for-the-badge&logo=pwa&logoColor=white" alt="PWA" />
   <img src="https://img.shields.io/badge/UI-TR_%7C_EN-EC4899?style=for-the-badge" alt="TR / EN" />
-  <img src="https://img.shields.io/badge/Usage-Personal_%2F_Non--Commercial-F59E0B?style=for-the-badge" alt="Non-Commercial" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT_(Code_Only)-10B981?style=for-the-badge" alt="MIT License" /></a>
+  <img src="https://img.shields.io/badge/Data_%26_APIs-Non--Commercial-F59E0B?style=for-the-badge" alt="Non-Commercial" />
 </p>
 
 <p>
@@ -25,7 +26,8 @@
   <a href="#-mobil-pwa">Mobil (PWA)</a> •
   <a href="#-bulut-kurulumu-hugging-face-spaces">Bulut</a> •
   <a href="#-akademik-benchmark">Benchmark</a> •
-  <a href="#-veri-kaynakları-ve-kullanım-şartları">Atıflar</a>
+  <a href="#-veri-kaynakları-ve-kullanım-şartları">Atıflar</a> •
+  <a href="#lisans">Lisans</a>
 </p>
 
 </div>
@@ -180,7 +182,9 @@ Bilgisayarın kapalıyken de telefonundan erişmek için `deploy/huggingface/` a
 ├── src/                     # Veri setleri + karşılaştırma için eski Gradio prototipi & benchmarklar
 ├── run.py                   # Uygulama başlatıcı (--open desteğiyle)
 ├── .env.example             # Örnek yapılandırma şablonu (gerçek .env git'te tutulmaz)
-└── requirements.txt         # Python bağımlılıkları
+├── requirements.txt         # Python bağımlılıkları
+├── LICENSE                  # Kaynak kodu için resmi MIT Lisansı
+└── NOTICE                   # Marka hakları, üçüncü taraf ticari markalar ve veri seti yasal bildirimi
 ```
 
 ---
@@ -217,3 +221,34 @@ Eski Gradio prototipi (`src/app.py`), hibrit çekirdek (`src/hybrid.py`) ve değ
 | **Letterboxd** | Resmi herkese açık RSS + kullanıcının kendi dışa aktarımı | HTML kazıma (scraping) **yapılmaz**. Letterboxd ile resmi bağlantısı yoktur. |
 | **Open-Meteo** | Anlık hava durumu (konum/şehir) | Ücretsiz, anahtarsız, ticari olmayan kullanım — *Weather data by Open-Meteo.com (CC BY 4.0)*. |
 | **YouTube** | Fragman oynatıcı (`youtube-nocookie`) | Standart gömülü oynatıcı. |
+
+---
+
+<a id="lisans"></a>
+
+## ⚖️ Lisans, Marka Hakları ve Yasal Uyarı
+
+Telif Hakkı / Copyright © 2025–2026 **Buğra Ayrancı**.  
+Bu deponun hukuki statüsü; **özgün kaynak kodu**, **proje markası**, **üçüncü taraf ticari markalar** ve **veri setleri / API'ler** açısından aşağıda açıkça ayrılmıştır (tam metinler için bkz. [`LICENSE`](LICENSE) ve [`NOTICE`](NOTICE)):
+
+### 1. Kaynak Kod Lisansı — [MIT License](LICENSE)
+Bu depoda yazar tarafından geliştirilen **özgün yazılım kaynak kodları** [MIT Lisansı](LICENSE) kapsamında lisanslanmıştır. Yukarıdaki telif hakkı bildiriminin ve lisans metninin tüm kopyalarda korunması koşuluyla kaynak kodu inceleyebilir, değiştirebilir, çatallayabilir (*fork*) ve dağıtabilirsiniz.
+
+### 2. Proje Adı ve Marka Hakları (`CineMood`)
+MIT Lisansı yalnızca kaynak kod üzerinde telif izni sağlar; **hiçbir şekilde ticari marka (*trademark*), hizmet markası veya resmi onay (*endorsement*) hakkı devretmez**:
+- **`CineMood`** proje adı, marka kimliği, özgün logo/ikon tasarımları (`frontend/assets/icon.svg`, `cinemood.ico`) ve yazarın adı (**Buğra Ayrancı**) üzerindeki isim ve marka hakları saklıdır.
+- Çatallanan (*fork*) kopyalar veya değiştirilmiş/ticari türev çalışmalar; yazarın önceden yazılı izni olmaksızın resmi **CineMood** ürünüymüş gibi sunulamaz, bu ad ve logoyla ticari olarak pazarlanamaz ya da yazar tarafından onaylanmış izlenimi verecek biçimde adlandırılamaz.
+
+### 3. Üçüncü Taraf Ticari Markalar ve Bağımsızlık Beyanı
+Kod tabanında, arayüz filtrelerinde veya dokümantasyonda geçen tüm üçüncü taraf servis, veri sağlayıcı ve dijital yayın platformu isimleri ile işaretleri ilgili hak sahiplerinin tescilli ticari markalarıdır:
+- **Veri & Platform Servisleri:** *TMDB (The Movie Database), IMDb, Letterboxd, JustWatch, MovieLens (GroupLens Research / University of Minnesota), Open-Meteo, YouTube.*
+- **Yayın Platformu Filtre İsimleri:** *Netflix, Amazon Prime Video, Disney+, Max / HBO Max, Apple TV+, MUBI, BluTV, Exxen, GAİN, TOD, tabii, TV+* ve adı geçen diğer platformlar.
+
+Bu isimler yalnızca **bilgilendirme, akademik referans ve API/filtreleme uyumluluğunu tanımlama (*nominative fair use*)** amacıyla kullanılmıştır. **CineMood** tamamen bağımsız bir projedir; adı geçen kurum veya markalarla herhangi bir resmi ortaklığı, bağlılığı, sponsorluğu veya sertifikasyonu **bulunmamaktadır**.
+
+### 4. Veri Setleri ve Harici API Kısıtlamaları
+Depoda akademik/eğitim amaçlı tekrarlanabilirlik için yer alan üçüncü taraf veri setleri (`src/*.csv` altındaki *MovieLens*, *DePaul bağlamsal öneri veri seti*, *TMDB/Kaggle meta verileri*) ile uygulamanın bağlandığı harici servisler **MIT Lisansı kapsamında yeniden lisanslanmamıştır**. Söz konusu veri setleri ve API yanıtları, ilgili hak sahiplerinin **ticari olmayan (*non-commercial*) / akademik / kişisel kullanım şartlarına** tabidir; ticari bir üründe kullanılmaları durumunda ilgili sağlayıcılardan ayrıca ticari lisans alınması veya bu verilerin projeden çıkarılması gerekir.
+
+### 5. Garanti ve Sorumluluk Reddi (*AS IS*)
+Bu yazılım, satılabilirlik, belirli bir amaca uygunluk ve ihlal etmeme garantileri dâhil olmak üzere açık veya zımni **hiçbir garanti verilmeksizin "OLDUĞU GİBİ" (*AS IS*)** sunulmaktadır. Yazılımı kendi ortamında çalıştıran, sunucuya dağıtan veya kendi API anahtarlarıyla kullanan kişiler; ilgili üçüncü taraf platformların kullanım koşullarına (*Terms of Service*) ve yürürlükteki mevzuata uyumdan münhasıran kendileri sorumludur.
+

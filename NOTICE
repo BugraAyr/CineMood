@@ -1,0 +1,97 @@
+LEGAL, TRADEMARK & THIRD-PARTY DATA NOTICE (YASAL, MARKA VE VERİ SETİ BİLDİRİMİ)
+================================================================================
+
+Project : CineMood — Personalized Context-Aware Hybrid Movie & Series Recommender
+Author  : Buğra Ayrancı
+Copyright (c) 2025-2026 Buğra Ayrancı
+
+--------------------------------------------------------------------------------
+[TR] TÜRKÇE YASAL BİLDİRİM VE KAPSAM ŞERHİ
+--------------------------------------------------------------------------------
+
+1. Kaynak Kod Lisansı Kapsamı (MIT License)
+   Bu depodaki (repository) özgün kaynak kodları MIT Lisansı (bkz. LICENSE)
+   kapsamında lisanslanmıştır. MIT Lisansı YALNIZCA yazar tarafından geliştirilen
+   özgün yazılım kaynak kodları için geçerlidir.
+
+2. Proje Adı, Marka ve İsim Hakları ("CineMood")
+   MIT Lisansı, telif hakkı kapsamında kod kullanım izni verir; ancak hiçbir
+   şekilde ticari marka (trademark), hizmet markası veya resmi onay (endorsement)
+   hakkı devretmez.
+   - "CineMood" proje adı, marka kimliği, özgün logo/ikon tasarımları
+     (frontend/assets/icon.svg, cinemood.ico) ve yazarın adı ("Buğra Ayrancı")
+     üzerindeki marka ve isim hakları saklıdır.
+   - Yazılımın çatallanan (fork) kopyaları veya değiştirilmiş/ticari türevleri,
+     yazarın önceden yazılı izni olmaksızın resmi "CineMood" ürünüymüş gibi
+     dağıtılamaz, pazarlanamaz veya yazar tarafından onaylanmış izlenimi verecek
+     şekilde adlandırılamaz.
+
+3. Üçüncü Taraf Ticari Markalar ve Bağımsızlık Beyanı
+   Kaynak kodda, arayüz filtrelerinde veya dokümantasyonda adı geçen tüm üçüncü
+   taraf ürün, servis ve platform isimleri ilgili yasal sahiplerinin tescilli
+   ticari markaları veya hizmet markalarıdır:
+   - TMDB (The Movie Database), IMDb, Letterboxd, JustWatch, MovieLens
+     (GroupLens Research / University of Minnesota), Open-Meteo, YouTube;
+   - Netflix, Amazon Prime Video, Disney+, Max / HBO Max, Apple TV+, MUBI,
+     BluTV, Exxen, GAİN, TOD, tabii, TV+ ve diğer dijital yayın platformları.
+   Bu markalar yalnızca bilgilendirme, akademik referans ve API/filtreleme
+   uyumluluğu (nominative fair use) amacıyla anılmıştır. CineMood bağımsız bir
+   projedir; söz konusu kurum ve markalarla hiçbir resmi ortaklığı, bağlılığı,
+   sponsorluğu veya sertifikasyonu bulunmamaktadır.
+
+4. Üçüncü Taraf Veri Setleri ve Harici API Kısıtlamaları (Ticari Olmayan Kapsam)
+   Depoda akademik tekrarlanabilirlik ve eğitim amacıyla yer alan veri setleri
+   (MovieLens, DePaul bağlamsal öneri veri seti, TMDB/Kaggle film meta verileri
+   vb. .csv dosyaları) ile uygulamanın bağlandığı harici API/veri servisleri
+   (TMDB API, IMDb resmi veri setleri, Letterboxd RSS, JustWatch, Open-Meteo)
+   MIT Lisansı kapsamında YENİDEN LİSANSLANMAMIŞTIR. Bu veri kaynakları kendi
+   hak sahiplerinin ticari olmayan (non-commercial), kişisel veya akademik
+   kullanım şartlarına tabidir.
+
+5. Sorumluluk ve Garanti Reddi
+   Yazılım "OLDUĞU GİBİ" (AS IS) sunulmaktadır. Kendi kopyasını çalıştıran,
+   dağıtan veya kendi API anahtarlarını kullanan kişiler; ilgili üçüncü taraf
+   servislerin kullanım koşullarına (Terms of Service), veri koruma mevzuatına
+   ve fikri mülkiyet kurallarına uymaktan münhasıran kendileri sorumludur.
+
+--------------------------------------------------------------------------------
+[EN] ENGLISH LEGAL, TRADEMARK & THIRD-PARTY DATA NOTICE
+--------------------------------------------------------------------------------
+
+1. Scope of Source Code License (MIT License)
+   The original source code in this repository is licensed under the MIT License
+   (see LICENSE). The MIT License applies STRICTLY to the original software code
+   authored by the copyright holder.
+
+2. Project Name, Branding & No-Endorsement Policy ("CineMood")
+   The MIT License does NOT grant any rights to use the trademarks, service
+   marks, project branding, or logos of the author.
+   - All brand rights in the "CineMood" name, visual identity, custom icons/logos
+     (frontend/assets/icon.svg, cinemood.ico), and the author's name
+     ("Buğra Ayrancı") are expressly reserved.
+   - Forks, modified versions, or derivative distributions may not use the
+     "CineMood" name or branding in a way that implies official affiliation,
+     authorship, or endorsement without prior written permission.
+
+3. Third-Party Trademarks & Non-Affiliation Disclaimer
+   All third-party product, service, and streaming platform names referenced in
+   the codebase, UI filters, or documentation—including but not limited to TMDB
+   (The Movie Database), IMDb, Letterboxd, JustWatch, MovieLens (GroupLens
+   Research), Open-Meteo, YouTube, Netflix, Amazon Prime Video, Disney+, Max /
+   HBO Max, Apple TV+, MUBI, BluTV, Exxen, GAİN, TOD, tabii, and TV+—are
+   trademarks or registered trademarks of their respective owners. Their mention
+   is strictly nominative/informational to describe compatibility or metadata
+   sources. This project is not affiliated with, sponsored by, endorsed, or
+   certified by any of these entities.
+
+4. Third-Party Datasets & External APIs Exclusion
+   Bundled research/educational datasets (e.g., MovieLens, DePaul contextual
+   dataset, TMDB/Kaggle metadata CSV files) and external APIs/data feeds are NOT
+   relicensed under the MIT License. They remain strictly subject to their
+   respective owners' non-commercial, academic, or personal-use Terms of Service.
+
+5. Disclaimer of Warranty & User Compliance Responsibility
+   The Software is provided "AS IS", without warranty of any kind. Users hosting,
+   modifying, or executing this Software with their own API keys assume sole
+   responsibility for complying with all applicable laws and third-party Terms
+   of Service.
