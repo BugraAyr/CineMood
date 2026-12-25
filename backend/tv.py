@@ -44,8 +44,10 @@ KEYWORD_GENRES = {   # exact TMDB keyword names (substring matching was far too 
     "Romance": ("romance", "romantic comedy", "love triangle", "first love", "forbidden love", "love affair",
                 "romantic drama", "unrequited love", "falling in love", "love story", "dating"),
     "Horror": ("horror", "supernatural horror", "psychological horror", "body horror", "zombie", "vampire",
-               "haunted house", "slasher", "ghost story", "zombie apocalypse"),
-    "Thriller": ("psychological thriller", "suspense", "serial killer", "horror thriller", "survival"),
+               "haunted house", "slasher", "ghost story", "zombie apocalypse", "ghost", "demon", "possession",
+               "paranormal", "cult", "survival horror", "monster"),
+    "Thriller": ("psychological thriller", "suspense", "serial killer", "horror thriller", "survival",
+                 "obsession", "paranoia", "stalker", "conspiracy", "manhunt", "kidnapping", "hostage"),
 }
 EPISODE_PRIOR = {"phone": (1.2, 1.0, 0.75), "tablet": (1.1, 1.0, 0.9), "desktop": (1, 1, 1), "tv": (0.95, 1.0, 1.1)}
 
@@ -536,7 +538,12 @@ class TVRecommender:
         best = Recommender._mood_gate(best, ctx, n, soft=f.people_active)
         if not f.only_watchlist:
             best = Recommender._cap_watchlist(best, n, lambda c: "watchlist" in c["sources"])
-        final = Recommender._mmr(best, n)
+        final = Recommender._mmr(best, n, diversify_franchises=not f.people_active)
+        if len(final) >= 2 and (self._eff(final[0]) or 7.0) < 7.0:
+            for idx_swap in range(1, min(5, len(final))):
+                if (self._eff(final[idx_swap]) or 0) >= 7.0 and final[idx_swap]["score"] >= 0.80 * final[0]["score"]:
+                    final[0], final[idx_swap] = final[idx_swap], final[0]
+                    break
         items = await asyncio.gather(*(self._card(c, lang, region) for c in final))
         scores = np.array([c["score"] for c in best])
         for it, c in zip(items, final):
@@ -580,8 +587,8 @@ class TVRecommender:
                 b += 0.04
                 reasons.append(("watchlist", None))
             eff = self._eff(c)
-            if eff is not None and eff < 6.5 and not (in_wl and ctx.get("only_watchlist")):
-                b *= 0.4 if eff < 6.0 else 0.75
+            if eff is not None and eff < 7.0 and not (in_wl and ctx.get("only_watchlist")):
+                b *= 0.4 if eff < 6.0 else (0.68 + 0.32 * (eff - 6.0))
             mult, ctx_reasons = self.e.context.score(ctx, c["genres"], None, c["year"])
             ep = c.get("episode_runtime")
             if ep:
@@ -615,15 +622,15 @@ class TVRecommender:
                 final *= 0.55
             mood = ctx.get("effective_mood")
             strong_kw = {"sad", "cry", "angry", "mindfuck", "survival", "true_story", "dark_comedy", "psych_thriller", "crime_noir", "inspiring"}
-            if mood == "scifi_epic" and is_superhero(c.get("title"), c.get("kw")):
-                final *= 0.65
+            if mood in ("scifi_epic", "epic") and is_superhero(c.get("title"), c.get("kw")):
+                final *= 0.55
             if mood_keyword_ids(mood):
                 if c.get("mood_kw") or mood_keyword_hit(mood, c.get("kw")):
-                    final *= 1.75 if mood == "cry" else (1.5 if mood in strong_kw else 1.3)
+                    final *= 1.85 if mood in ("cry", "survival", "true_story", "mindfuck") else (1.55 if mood in strong_kw else 1.3)
                     c_r = ("tearjerker", None) if mood in ("sad", "cry") else ("mood_kw", mood)
                     reasons.insert(0, c_r)
                 else:
-                    final *= 0.72 if mood in ("cry", "true_story", "survival", "mindfuck") else (0.8 if mood in strong_kw else 0.92)
+                    final *= 0.55 if mood in ("cry", "true_story", "survival", "mindfuck") else (0.76 if mood in strong_kw else 0.92)
             # TMDB lumps "Sci-Fi & Fantasy" together: separate sci-fi / thought-provoking from fantasy romances
             if mood in ("thoughtful", "mindfuck", "scifi_epic"):
                 if "Fantasy" in c["genres"] and mood != "scifi_epic":

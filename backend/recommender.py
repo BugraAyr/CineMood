@@ -25,6 +25,30 @@ def _year(date_str):
         return None
 
 
+import re as _re_title
+_ROMAN_OR_NUM_TAIL = _re_title.compile(r"\s+(?:part\s+)?(?:[2-9]|ii|iii|iv|v|vi|vii|viii|ix|x)$", _re_title.I)
+
+
+def _franchise_stem(title):
+    """Coarse normalized stem so MMR avoids packing 3 sequels of the same trilogy into one list."""
+    t = str(title or "").strip().lower()
+    if not t:
+        return ""
+    for sep in (":", " - ", " – ", " — "):
+        if sep in t:
+            head = t.split(sep, 1)[0].strip()
+            if len(head) >= 5:
+                t = head
+                break
+    t = _ROMAN_OR_NUM_TAIL.sub("", t)
+    t = _re_title.sub(r"^(the|a|an)\s+", "", t)
+    t = _re_title.sub(r"[^a-z0-9\u00c0-\u024f ]+", "", t).strip()
+    return t
+
+
+THEME_KW_MOODS = {"cry", "mindfuck", "survival", "true_story", "dark_comedy", "crime_noir", "psych_thriller", "inspiring"}
+
+
 def apply_genre_override(ctx, f):
     """Genres picked in the filter are what the user explicitly wants: they replace the mood's genre rule
     (picking "Drama" while the mood is "Funny" must give dramas, not comedies). The mood still tunes the ranking."""
@@ -658,11 +682,11 @@ class Recommender:
             if um.median_year and c["year"]:
                 b *= 1 - 0.12 * min(1, abs(c["year"] - um.median_year) / 30)
             eff = self.effective_rating(c)
-            if not (in_wl and ctx.get("only_watchlist")) and eff is not None:  # poorly rated films sink
+            if not (in_wl and ctx.get("only_watchlist")) and eff is not None:  # poorly / mediocrity-rated films sink smoothly
                 if eff < 6.0:
                     b *= 0.35
-                elif eff < 6.5:
-                    b *= 0.7
+                elif eff < 7.0:
+                    b *= 0.65 + 0.35 * (eff - 6.0)
             if set(c["genres"] or []) and set(c["genres"]) <= {"Music", "Documentary"}:
                 b *= 0.75                                 # concert films / docs only when they really fit
             mult, ctx_reasons = e.context.score(ctx, c["genres"], c["runtime"], c["year"])
@@ -674,14 +698,14 @@ class Recommender:
                 final *= 0.55
             mood = ctx.get("effective_mood")
             strong_kw = {"sad", "cry", "angry", "mindfuck", "survival", "true_story", "dark_comedy", "psych_thriller", "crime_noir", "inspiring"}
-            if mood == "scifi_epic" and is_superhero(c.get("title"), c.get("kw")):
-                final *= 0.65
+            if mood in ("scifi_epic", "epic") and is_superhero(c.get("title"), c.get("kw")):
+                final *= 0.55
             if mood_keyword_ids(mood):   # keywords show the film really delivers the mood (e.g. "cry" = makes you cry)
                 if c.get("mood_kw") or mood_keyword_hit(mood, c.get("kw")):
-                    final *= 1.75 if mood == "cry" else (1.5 if mood in strong_kw else 1.3)
+                    final *= 1.85 if mood in ("cry", "survival", "true_story", "mindfuck") else (1.55 if mood in strong_kw else 1.3)
                     ctx_reasons = [("tearjerker", None) if mood in ("sad", "cry") else ("mood_kw", mood)] + ctx_reasons
                 else:
-                    final *= 0.72 if mood in ("cry", "true_story", "survival", "mindfuck") else (0.8 if mood in strong_kw else 0.92)
+                    final *= 0.55 if mood in ("cry", "true_story", "survival", "mindfuck") else (0.76 if mood in strong_kw else 0.92)
             rec_idx = ctx.get("recent_idx") or {}
             if c["tmdb_id"] in rec_idx:
                 total_r = max(1, len(rec_idx) - 1)
@@ -765,6 +789,15 @@ class Recommender:
                 return both + rest
         for t in tiers[:2]:
             if len(t) >= n:
+                eff_m = ctx.get("effective_mood")
+                if not soft and not ctx.get("genre_override") and eff_m in THEME_KW_MOODS:
+                    kw_only = [c for c in t if c.get("mood_kw") or mood_keyword_hit(eff_m, c.get("kw"))]
+                    if len(kw_only) >= n:
+                        return kw_only
+                    if len(kw_only) >= max(4, n // 3):
+                        kw_ids = {c["tmdb_id"] for c in kw_only}
+                        rest = sorted([c for c in t if c["tmdb_id"] not in kw_ids], key=lambda c: -c["score"])[: n - len(kw_only)]
+                        return kw_only + rest
                 return t
         if soft:
             # when constrained to a chosen actor/director's filmography, show mood matches first,
@@ -800,7 +833,7 @@ class Recommender:
         return sorted(keep, key=lambda c: -c["score"])
 
     @staticmethod
-    def _mmr(cands, n, lam=0.8):
+    def _mmr(cands, n, lam=0.8, diversify_franchises=True):
         if not cands:
             return []
         pool = sorted(cands, key=lambda c: -c["score"])[: max(n * 4, 40)]
@@ -808,15 +841,24 @@ class Recommender:
         M = sparse.vstack([c["_vec"] for c in pool]).tocsr()
         S = np.asarray((M @ M.T).todense())
         rel = np.array([c["score"] / top for c in pool])
+        stems = [_franchise_stem(c.get("title")) for c in pool] if diversify_franchises else [""] * len(pool)
+        stem_counts = Counter()
+        if stems[0]:
+            stem_counts[stems[0]] += 1
         chosen = [0]
         maxsim = S[0].copy()
         left = set(range(1, len(pool)))
         while left and len(chosen) < n:
             idx = np.array(sorted(left))
             vals = lam * rel[idx] - (1 - lam) * maxsim[idx]
+            if diversify_franchises:
+                pen = np.array([0.38 * stem_counts[stems[i]] if stems[i] and stem_counts[stems[i]] else 0.0 for i in idx])
+                vals = vals - pen
             j = int(idx[int(np.argmax(vals))])
             chosen.append(j)
             left.discard(j)
+            if stems[j]:
+                stem_counts[stems[j]] += 1
             maxsim = np.maximum(maxsim, S[j])
         return [pool[i] for i in chosen]
 
@@ -996,7 +1038,12 @@ class Recommender:
         best = self._mood_gate(best, ctx, n, soft=f.people_active)
         if not f.only_watchlist:
             best = self._cap_watchlist(best, n, lambda c: c["tmdb_id"] in um.watchlist or "watchlist" in c["sources"])
-        final = self._mmr(best, n)
+        final = self._mmr(best, n, diversify_franchises=not f.people_active)
+        if len(final) >= 2 and (self.effective_rating(final[0]) or 7.0) < 7.0:
+            for idx_swap in range(1, min(5, len(final))):
+                if (self.effective_rating(final[idx_swap]) or 0) >= 7.0 and final[idx_swap]["score"] >= 0.80 * final[0]["score"]:
+                    final[0], final[idx_swap] = final[idx_swap], final[0]
+                    break
 
         # ---- 4) localised enrichment
         items = await asyncio.gather(*(self._card(c, lang, region) for c in final))

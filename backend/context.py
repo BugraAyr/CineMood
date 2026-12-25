@@ -49,7 +49,7 @@ def normalize_genres(genres):
 MOODS = {
     #  key               core genres (must hit one)                              extra genres                           avoid                                                              lift-to
     "funny":            (["Comedy"],                                             ["Animation", "Family"],               ["Horror", "War", "Thriller"],                                     None),
-    "dark_comedy":      (["Comedy", "Crime"],                                    ["Drama", "Thriller"],                 ["Family", "Animation", "Documentary", "Romance", "Music"],        None),
+    "dark_comedy":      (["Comedy"],                                             ["Crime", "Thriller", "Drama"],        ["Family", "Animation", "Documentary", "Romance", "Music", "Fantasy"], None),
     "happy":            (["Family", "Music", "Comedy"],                          ["Animation", "Romance", "Adventure"], ["Horror", "War", "Thriller"],                                     None),
     "cozy":             (["Drama", "Comedy", "Romance"],                         ["Family", "Animation", "Music"],      ["Horror", "Thriller", "War", "Crime", "Action", "Science Fiction"], None),
     "relaxed":          (["Comedy", "Documentary", "Animation"],                 ["Romance", "Family", "Fantasy"],      ["Horror", "War", "Thriller", "Crime", "Action"],                  None),
@@ -65,11 +65,11 @@ MOODS = {
     "crime_noir":       (["Crime"],                                              ["Thriller", "Drama", "Mystery"],      ["Family", "Animation", "Fantasy", "Horror", "Romance", "Music", "Science Fiction"], None),
     "angry":            (["Action", "Crime", "Thriller"],                        [],                                    ["Romance"],                                                       "relaxed"),
     "excited":          (["Action", "Adventure", "Thriller", "Science Fiction"], ["Fantasy", "Western"],                ["Documentary"],                                                   None),
-    "survival":         (["Adventure", "Thriller", "Action", "Drama"],           ["Science Fiction", "Horror"],         ["Comedy", "Romance", "Music", "Family", "Animation"],             None),
+    "survival":         (["Adventure", "Thriller", "Action", "Drama"],           ["Science Fiction", "Horror"],         ["Comedy", "Romance", "Music", "Family", "Animation", "Fantasy", "Crime"], None),
     "scifi_epic":       (["Science Fiction"],                                    ["Adventure", "Drama", "Thriller", "Mystery"], ["Romance", "Western", "War", "History", "Music", "Documentary", "Crime", "Horror"], None),
     "fantasy_world":    (["Fantasy"],                                            ["Adventure", "Animation", "Family"],  ["Documentary", "Crime", "War", "History", "Western", "Thriller"], None),
     "true_story":       (["History", "Drama", "Documentary"],                    ["War", "Crime"],                      ["Science Fiction", "Fantasy", "Horror", "Animation"],             None),
-    "epic":             (["War", "History", "Adventure"],                        ["Action", "Drama"],                   ["Comedy", "Romance", "Horror", "Family", "Music", "Documentary"], None),
+    "epic":             (["War", "History"],                                     ["Adventure", "Action", "Drama"],      ["Comedy", "Romance", "Horror", "Family", "Music", "Documentary", "Science Fiction"], None),
     "scared":           (["Horror"],                                             ["Thriller", "Mystery"],               ["Family", "Animation", "Documentary", "Comedy", "Action", "Adventure"], None),
     "normal":           ([], [], [], None),
 }
@@ -93,11 +93,11 @@ BAD_PRIMARY = {
     "crime_noir": {"Family", "Animation", "Romance", "Fantasy", "Horror", "Science Fiction", "Music", "Documentary", "Adventure"},
     "excited": {"Drama", "Romance", "Documentary", "Music"},
     "adventurous": {"Drama", "Romance", "Documentary"},
-    "survival": {"Comedy", "Romance", "Music", "Family", "Animation", "Documentary"},
+    "survival": {"Comedy", "Romance", "Music", "Family", "Animation", "Documentary", "Crime", "Fantasy", "Mystery"},
     "scifi_epic": {"Comedy", "Romance", "Family", "Horror", "Crime", "War", "History", "Music", "Documentary", "Western"},
     "fantasy_world": {"Horror", "Crime", "Thriller", "Documentary", "War", "History", "Science Fiction", "Western"},
     "true_story": {"Science Fiction", "Fantasy", "Horror", "Animation", "Comedy", "Action", "Adventure", "Romance"},
-    "epic": {"Comedy", "Romance", "Horror", "Family", "Animation", "Music", "Documentary", "Crime", "Mystery"},
+    "epic": {"Comedy", "Romance", "Horror", "Family", "Animation", "Music", "Documentary", "Crime", "Mystery", "Science Fiction", "Fantasy"},
     "angry": {"Romance", "Family", "Animation", "Music", "Comedy", "Drama"},
     "bored": {"Drama", "Comedy", "Romance", "Animation", "Family", "Documentary", "Music", "War", "History"},
 }
@@ -443,7 +443,7 @@ class ContextScorer:
         if ctx["avoid"] and g & set(ctx["avoid"]):
             m *= 0.4
         if ctx["effective_mood"] == "nostalgic" and year:
-            m *= 1.25 if year < 2005 else (0.95 if year < 2016 else 0.65)
+            m *= 1.38 if year < 1995 else (1.24 if year < 2006 else (0.90 if year < 2014 else 0.38))
         # mood (survey) ------------------------------------------------------
         sm = SURVEY_MOOD_MAP.get(ctx["effective_mood"])
         if sm:
