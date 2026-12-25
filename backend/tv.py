@@ -287,7 +287,7 @@ class TVRecommender:
                 "lang": r.get("original_language"), "first_air": r.get("first_air_date"), "countries": r.get("origin_country") or None, "sources": {source}, "seeds": [seed] if seed else [],
                 "episode_runtime": None}
 
-    async def _person_tv_pool(self, f: Filters):
+    async def _person_tv_pool(self, f: Filters, lang="en-US"):
         """Exact TV credits lookup for selected actors and/or directors/creators via TMDB /person/{id}/tv_credits."""
         if not f.people_active or not self.tmdb.available:
             return None
@@ -299,9 +299,17 @@ class TVRecommender:
             infos = await asyncio.gather(*(self.tmdb.person_info(pid) for pid in missing))
             for pid, info in zip(missing, infos):
                 names[pid] = (info or {}).get("name") or f"#{pid}"
-        raw_credits = await asyncio.gather(*(self.tmdb.person_tv_credits(pid) for pid in ids))
+        raw_credits = await asyncio.gather(*(self.tmdb.person_tv_credits(pid, "en-US") for pid in ids))
         by_id = dict(zip(ids, raw_credits))
-        want_doc = "Documentary" in (f.genres or [])
+        loc_map = {}
+        if lang and not lang.startswith("en"):
+            loc_credits = await asyncio.gather(*(self.tmdb.person_tv_credits(pid, lang) for pid in ids))
+            for cr_l in loc_credits:
+                for r_l in ((cr_l or {}).get("cast") or []) + ((cr_l or {}).get("crew") or []):
+                    if r_l.get("id") and r_l["id"] not in loc_map:
+                        loc_map[int(r_l["id"])] = r_l
+        want_doc = "Documentary" in (f.genres or []) or f.person_scope == "all"
+        all_scope = f.person_scope == "all"
         skip_genres = {10763, 10767, 10764, 10766}
 
         per_sets = []
@@ -320,7 +328,7 @@ class TVRecommender:
                 if gids & skip_genres:
                     continue
                 ch = (r.get("character") or "").strip().lower()
-                if "archive footage" in ch or "uncredited" in ch:
+                if "archive footage" in ch or (not all_scope and "uncredited" in ch):
                     continue
                 if any(tok in ch for tok in ("self", "himself", "herself", "guest")) and (not want_doc or 99 not in gids):
                     continue
@@ -361,8 +369,13 @@ class TVRecommender:
         for tid in valid:
             acts = sorted(actor_hits.get(tid, []), key=lambda x: -x[1])
             dirs = director_hits.get(tid, [])
+            rl = loc_map.get(tid) or {}
             out[tid] = {
                 "raw": raw_shows[tid],
+                "loc_title": rl.get("name"),
+                "loc_orig": rl.get("original_name"),
+                "loc_overview": rl.get("overview"),
+                "loc_poster": rl.get("poster_path"),
                 "picked_actors": acts,
                 "picked_directors": dirs,
                 "match_count": len(acts) + len(dirs),
@@ -376,21 +389,31 @@ class TVRecommender:
         f.region = region
         if not self.tmdb.available:
             return {"items": [], "offline": True}
+        all_person_mode = bool(f.people_active and f.person_scope == "all")
         um = self.build_user(profile_id)
-        ctx = self.e.context.build(mood, strategy, device, companion, hour, weekday, month, weather)
-        ctx["discovery"], ctx["seed"], ctx["only_watchlist"] = discovery, seed, f.only_watchlist
-        from .recommender import apply_genre_override
+        eff_req_mood = "normal" if all_person_mode else mood
+        ctx = self.e.context.build(eff_req_mood, strategy, device, companion, hour, weekday, month, weather)
+        ctx["discovery"], ctx["seed"], ctx["only_watchlist"] = discovery, (None if all_person_mode else seed), f.only_watchlist
+        from .recommender import apply_genre_override, _sort_person_items
         apply_genre_override(ctx, f)
-        recent_list = [int(x) for x in list(recent)[-80:]]
+        recent_list = [] if all_person_mode else [int(x) for x in list(recent)[-80:]]
         ctx["recent"] = set(recent_list)
         ctx["recent_idx"] = {tid: i for i, tid in enumerate(recent_list)}
-        base_excl = set(int(x) for x in exclude)
-        excl = base_excl | um["watched"]
-        person_pool = await self._person_tv_pool(f)
+        base_excl = set() if all_person_mode else set(int(x) for x in exclude)
+        excl = set() if all_person_mode else (base_excl | um["watched"])
+        person_pool = await self._person_tv_pool(f, lang=lang)
+        watched_hidden = 0
         if person_pool is not None:
-            if not any(tid not in excl for tid in person_pool) and any(tid not in base_excl for tid in person_pool):
-                excl = base_excl
-                ctx["rewatch_fallback"] = True
+            today_s_chk = __import__("datetime").date.today().isoformat()
+            released_ids = {tid for tid, pi in person_pool.items() if not (pi["raw"].get("first_air_date") and pi["raw"]["first_air_date"] > today_s_chk)}
+            if not all_person_mode:
+                watched_hidden = sum(1 for tid in released_ids if tid in um["watched"] and tid not in base_excl)
+                if not any(tid not in excl for tid in released_ids) and any(tid not in base_excl for tid in released_ids):
+                    excl = base_excl
+                    watched_hidden = 0
+                    ctx["rewatch_fallback"] = True
+            else:
+                n = min(max(n, len(released_ids), 20), 180)
         gids = list(dict.fromkeys(MOVIE_TO_TV_ID[g] for g in (f.genres or ctx["boost"]) if g in MOVIE_TO_TV_ID))
         if not f.genres:
             gids = gids[:4]
@@ -452,16 +475,20 @@ class TVRecommender:
         results = await asyncio.gather(*tasks)
         pool = {}
         if person_pool is not None and not f.only_watchlist:
+            min_tv_votes = 0 if all_person_mode else 1
             for tid, pinfo in person_pool.items():
                 if tid in excl:
                     continue
                 r = pinfo["raw"]
-                if (r.get("vote_count") or 0) < 3:
+                if (r.get("vote_count") or 0) < min_tv_votes:
                     continue
                 c = self._cand(r, "discover")
                 c["picked_actors"] = pinfo["picked_actors"]
                 c["picked_directors"] = pinfo["picked_directors"]
                 c["person_matches"] = pinfo["match_count"]
+                for lk in ("loc_title", "loc_orig", "loc_overview", "loc_poster"):
+                    if pinfo.get(lk):
+                        c[lk] = pinfo[lk]
                 if f.check(c, tv=True):
                     pool[tid] = c
         for (src, seed), res in zip(meta, results):
@@ -510,12 +537,18 @@ class TVRecommender:
         today_s = __import__("datetime").date.today().isoformat()
         cands = [c for c in pool.values() if f.check(c, tv=True) and not (c.get("first_air") and c["first_air"] > today_s)]
         if not cands:
-            return {"items": [], "context": {k: v for k, v in ctx.items() if k not in ("dislike", "recent", "recent_idx")}}
-        ctx["dislike"] = await self._dislike_vector(disliked)
+            res_e = {"items": [], "context": {k: v for k, v in ctx.items() if k not in ("dislike", "recent", "recent_idx")}}
+            if person_pool is not None:
+                res_e["person_stats"] = {"total": watched_hidden, "shown": 0, "watched_hidden": watched_hidden, "scope": f.person_scope}
+            return res_e
+        ctx["dislike"] = None if all_person_mode else await self._dislike_vector(disliked)
         self._score(cands, um, ctx)
-        best = sorted(cands, key=lambda c: -c["score"])[:(120 if (f.providers or f.countries) else 70)]
-        lights = await asyncio.gather(*(self.tmdb.tv_light(c["tmdb_id"]) for c in best))
-        for c, d in zip(best, lights):
+        cap_tv = 180 if f.people_active else (120 if (f.providers or f.countries) else 70)
+        best = sorted(cands, key=lambda c: -c["score"])[:cap_tv]
+        strict_tv_detail = bool(f.countries or f.providers or f.runtime_mode != "any")
+        light_targets = best[:24] if (all_person_mode and not strict_tv_detail and len(best) > 24) else best
+        lights = await asyncio.gather(*(self.tmdb.tv_light(c["tmdb_id"]) for c in light_targets))
+        for c, d in zip(light_targets, lights):
             if d:
                 c["episode_runtime"] = (d.get("episode_run_time") or [None])[0]
                 c["seasons"] = d.get("number_of_seasons")
@@ -528,24 +561,37 @@ class TVRecommender:
                 for g, words in KEYWORD_GENRES.items():
                     if g not in c["genres"] and kws & set(words):
                         c["genres"] = c["genres"] + [g]
-        best = [c for c in best if f.check(c, strict=True, tv=True)]
-        tv_floor = 5.2 if f.people_active else 6.0
-        floored = [c for c in best if (self._eff(c) or 7) >= tv_floor or (f.only_watchlist and "watchlist" in c["sources"])]
-        best = floored if (floored or not f.people_active) else best
+        best = [c for c in best if f.check(c, strict=(not all_person_mode or strict_tv_detail), tv=True)]
+        if not all_person_mode:
+            tv_floor = 4.8 if f.people_active else 6.0
+            floored = [c for c in best if (self._eff(c) or 7) >= tv_floor or (f.only_watchlist and "watchlist" in c["sources"])]
+            best = floored if (floored or not f.people_active) else best
         if not best:
-            return {"items": [], "context": {k: v for k, v in ctx.items() if k not in ("dislike", "recent", "recent_idx")}}
+            res_e = {"items": [], "context": {k: v for k, v in ctx.items() if k not in ("dislike", "recent", "recent_idx")}}
+            if person_pool is not None:
+                res_e["person_stats"] = {"total": watched_hidden, "shown": 0, "watched_hidden": watched_hidden, "scope": f.person_scope}
+            return res_e
         self._score(best, um, ctx)
         from .recommender import Recommender
-        best = Recommender._mood_gate(best, ctx, n, soft=f.people_active)
-        if not f.only_watchlist:
+        if not all_person_mode:
+            best = Recommender._mood_gate(best, ctx, n, soft=f.people_active)
+        if not f.only_watchlist and not f.people_active:
             best = Recommender._cap_watchlist(best, n, lambda c: "watchlist" in c["sources"])
-        final = Recommender._mmr(best, n, diversify_franchises=not f.people_active)
-        if len(final) >= 2 and (self._eff(final[0]) or 7.0) < 7.0:
-            for idx_swap in range(1, min(5, len(final))):
-                if (self._eff(final[idx_swap]) or 0) >= 7.0 and final[idx_swap]["score"] >= 0.80 * final[0]["score"]:
-                    final[0], final[idx_swap] = final[idx_swap], final[0]
-                    break
-        items = await asyncio.gather(*(self._card(c, lang, region) for c in final))
+        if all_person_mode:
+            final = _sort_person_items(best, f.person_sort)[:n]
+        else:
+            final = Recommender._mmr(best, n, diversify_franchises=not f.people_active)
+            if len(final) >= 2 and (self._eff(final[0]) or 7.0) < 7.0:
+                for idx_swap in range(1, min(5, len(final))):
+                    if (self._eff(final[idx_swap]) or 0) >= 7.0 and final[idx_swap]["score"] >= 0.80 * final[0]["score"]:
+                        final[0], final[idx_swap] = final[idx_swap], final[0]
+                        break
+        items = await asyncio.gather(*(
+            self._card(c, lang, region, fast=(all_person_mode and idx_c >= 24))
+            for idx_c, c in enumerate(final)
+        ))
+        tp_raw = load_profile(profile_id) if profile_id else None
+        tv_user_ratings = {int(s["tmdb_id"]): s.get("rating") for s in (tp_raw["shows"].values() if tp_raw else []) if s.get("tmdb_id")}
         scores = np.array([c["score"] for c in best])
         for it, c in zip(items, final):
             m = 60 + 38 * float((scores <= c["score"]).mean())
@@ -553,9 +599,22 @@ class TVRecommender:
             if eff is not None:
                 m = min(m, 72 if eff < 6.0 else 80 if eff < 6.5 else 88 if eff < 7.0 else 99)
             it["match"] = int(round(m))
+            if it["tmdb_id"] in um["watched"]:
+                it["watched"] = True
+                if tv_user_ratings.get(it["tmdb_id"]):
+                    it["rating"] = tv_user_ratings[it["tmdb_id"]]
         ctx_clean = {k: v for k, v in ctx.items() if k not in ("dislike", "recent", "recent_idx")}
-        return {"items": items, "context": ctx_clean,
-                "user": {"kind": um["kind"], "name": um["name"], "shows": len(um["watched"])}}
+        out_payload = {"items": items, "context": ctx_clean,
+                       "user": {"kind": um["kind"], "name": um["name"], "shows": len(um["watched"])}}
+        if person_pool is not None:
+            total_avail = len(best) if all_person_mode else (len(best) + watched_hidden)
+            out_payload["person_stats"] = {
+                "total": total_avail,
+                "shown": len(items),
+                "watched_hidden": 0 if all_person_mode else watched_hidden,
+                "scope": f.person_scope,
+            }
+        return out_payload
 
     async def _dislike_vector(self, disliked):
         ids = [int(x) for x in list(disliked or [])[-40:]]
@@ -687,18 +746,23 @@ class TVRecommender:
         from .recommender import Recommender
         return Recommender._providers(d, region)
 
-    async def _card(self, c, lang, region):
-        d = await self.tmdb.tv_light(c["tmdb_id"], lang)
-        imdb_id = ((d or {}).get("external_ids") or {}).get("imdb_id")
-        title = ((d or {}).get("name") or c["title"] or "").strip("\u200e\u200f\u202a\u202c ")
+    async def _card(self, c, lang, region, fast=False):
+        d = (await self.tmdb.tv_light(c["tmdb_id"], lang)) if not fast else None
+        imdb_id = c.get("imdb_id") or ((d or {}).get("external_ids") or {}).get("imdb_id")
+        raw_title = (d or {}).get("name") or c.get("loc_title") or c["title"] or ""
+        orig_title = (d or {}).get("original_name") or c.get("loc_orig")
+        title = raw_title.strip("\u200e\u200f\u202a\u202c ")
         from .recommender import is_latin
-        if d and not lang.startswith("en") and title == d.get("original_name") and not is_latin(title):
-            en = await self.tmdb.tv_light(c["tmdb_id"], "en-US")
-            title = (en or {}).get("name") or title
+        if not lang.startswith("en") and orig_title and title == orig_title and not is_latin(title):
+            if c.get("title") and is_latin(c["title"]):
+                title = c["title"]
+            elif not fast:
+                en = await self.tmdb.tv_light(c["tmdb_id"], "en-US")
+                title = (en or {}).get("name") or title
         return {"tmdb_id": c["tmdb_id"], "media": "tv", "title": title, "year": c["year"],
-                "overview": (d or {}).get("overview") or c["overview"], "genres": c["genres"],
+                "overview": (d or {}).get("overview") or c.get("loc_overview") or c["overview"], "genres": c["genres"],
                 "runtime": c.get("episode_runtime"), "seasons": c.get("seasons"), "status": c.get("status"),
-                "poster": img((d or {}).get("poster_path") or c["poster_path"]),
+                "poster": img((d or {}).get("poster_path") or c.get("loc_poster") or c["poster_path"]),
                 "backdrop": img((d or {}).get("backdrop_path") or c.get("backdrop_path"), "w1280"),
                 "tmdb_rating": round(float(c["vote_average"] or 0), 1) or None,
                 "imdb": self.imdb.get(imdb_id), "imdb_id": imdb_id,

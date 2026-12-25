@@ -28,6 +28,8 @@ class Filters:
     actors: List[int] = field(default_factory=list)       # selected TMDB actor person IDs
     directors: List[int] = field(default_factory=list)    # selected TMDB director person IDs
     people_mode: str = "any"                              # "any" (OR) | "all" (together in the same title)
+    person_scope: str = "recommend"                       # "recommend" (unwatched picks) | "all" (complete filmography)
+    person_sort: str = "score"                            # "score" | "popular" | "newest" | "oldest"
     person_names: dict = field(default_factory=dict)      # optional {str(person_id): name} for explanation chips
     region: str = "TR"
 
@@ -38,6 +40,10 @@ class Filters:
         self.directors = list(dict.fromkeys(int(x) for x in (self.directors or []) if x))
         if self.people_mode not in ("any", "all"):
             self.people_mode = "any"
+        if self.person_scope not in ("recommend", "all"):
+            self.person_scope = "recommend"
+        if self.person_sort not in ("score", "popular", "newest", "oldest"):
+            self.person_sort = "score"
 
     @property
     def people_active(self):
@@ -50,8 +56,9 @@ class Filters:
                     or self.actors or self.directors)
 
     def runtime_range(self):
+        default_lo = 1 if self.people_active else (SHORT_MAX + 1)
         lo, hi = {"short": (1, SHORT_MAX), "lt90": (SHORT_MAX + 1, 90), "90to120": (90, 120),
-                  "gt120": (120, 400)}.get(self.runtime_mode, (SHORT_MAX + 1, None))
+                  "gt120": (120, 400)}.get(self.runtime_mode, (default_lo, None))
         if self.max_runtime:
             hi = min(hi or 999, self.max_runtime)
         return lo, hi

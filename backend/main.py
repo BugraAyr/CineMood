@@ -112,7 +112,7 @@ class RecommendRequest(BaseModel):
     hour: int = Field(20, ge=0, le=23)
     weekday: int = Field(6, ge=1, le=7)       # ISO: 1=Mon … 7=Sun
     month: int = Field(1, ge=1, le=12)
-    n: int = Field(20, ge=1, le=40)
+    n: int = Field(20, ge=1, le=200)
     lang: str = "tr"
     region: str = config.DEFAULT_REGION
     exclude: List[int] = []
@@ -129,6 +129,8 @@ class RecommendRequest(BaseModel):
     actors: List[int] = []
     directors: List[int] = []
     people_mode: str = Field("any", pattern="^(any|all)$")
+    person_scope: str = Field("recommend", pattern="^(recommend|all)$")
+    person_sort: str = Field("score", pattern="^(score|popular|newest|oldest)$")
     person_names: dict = {}
     recent: List[int] = []                   # shown recently -> mildly pushed down, so a new request gives a fresh mix
     only_watchlist: bool = False
@@ -149,6 +151,7 @@ class RecommendRequest(BaseModel):
                        min_rating=self.min_rating, max_runtime=getattr(self, "max_runtime", None),
                        providers=self.providers, region=self.region.upper(), only_watchlist=self.only_watchlist,
                        actors=self.actors, directors=self.directors, people_mode=self.people_mode,
+                       person_scope=self.person_scope, person_sort=self.person_sort,
                        person_names=self.person_names)
 
 
@@ -165,7 +168,7 @@ class TVRecommendRequest(BaseModel):
     hour: int = Field(20, ge=0, le=23)
     weekday: int = Field(6, ge=1, le=7)
     month: int = Field(1, ge=1, le=12)
-    n: int = Field(20, ge=1, le=40)
+    n: int = Field(20, ge=1, le=200)
     lang: str = "tr"
     region: str = config.DEFAULT_REGION
     exclude: List[int] = []
@@ -181,6 +184,8 @@ class TVRecommendRequest(BaseModel):
     actors: List[int] = []
     directors: List[int] = []
     people_mode: str = Field("any", pattern="^(any|all)$")
+    person_scope: str = Field("recommend", pattern="^(recommend|all)$")
+    person_sort: str = Field("score", pattern="^(score|popular|newest|oldest)$")
     person_names: dict = {}
     recent: List[int] = []                   # shown recently -> mildly pushed down, so a new request gives a fresh mix
     only_watchlist: bool = False
@@ -201,6 +206,7 @@ class TVRecommendRequest(BaseModel):
                        min_rating=self.min_rating, max_runtime=getattr(self, "max_runtime", None),
                        providers=self.providers, region=self.region.upper(), only_watchlist=self.only_watchlist,
                        actors=self.actors, directors=self.directors, people_mode=self.people_mode,
+                       person_scope=self.person_scope, person_sort=self.person_sort,
                        person_names=self.person_names)
 
 
