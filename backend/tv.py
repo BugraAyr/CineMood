@@ -285,6 +285,88 @@ class TVRecommender:
                 "lang": r.get("original_language"), "first_air": r.get("first_air_date"), "countries": r.get("origin_country") or None, "sources": {source}, "seeds": [seed] if seed else [],
                 "episode_runtime": None}
 
+    async def _person_tv_pool(self, f: Filters):
+        """Exact TV credits lookup for selected actors and/or directors/creators via TMDB /person/{id}/tv_credits."""
+        if not f.people_active or not self.tmdb.available:
+            return None
+        ids = list(dict.fromkeys((f.actors or []) + (f.directors or [])))
+        provided = {str(k): str(v).strip() for k, v in (f.person_names or {}).items() if v}
+        names = {pid: provided[str(pid)] for pid in ids if str(pid) in provided}
+        missing = [pid for pid in ids if pid not in names]
+        if missing:
+            infos = await asyncio.gather(*(self.tmdb.person_info(pid) for pid in missing))
+            for pid, info in zip(missing, infos):
+                names[pid] = (info or {}).get("name") or f"#{pid}"
+        raw_credits = await asyncio.gather(*(self.tmdb.person_tv_credits(pid) for pid in ids))
+        by_id = dict(zip(ids, raw_credits))
+        want_doc = "Documentary" in (f.genres or [])
+        skip_genres = {10763, 10767, 10764, 10766}
+
+        per_sets = []
+        actor_hits = {}     # tid -> list[(name, ep_count)]
+        director_hits = {}  # tid -> list[name]
+        raw_shows = {}      # tid -> tmdb tv dict
+
+        for aid in f.actors:
+            cr = by_id.get(aid) or {}
+            tids = set()
+            best_ep = {}
+            for r in cr.get("cast") or []:
+                if not r.get("id"):
+                    continue
+                gids = set(r.get("genre_ids") or [])
+                if gids & skip_genres:
+                    continue
+                ch = (r.get("character") or "").strip().lower()
+                if "archive footage" in ch or "uncredited" in ch:
+                    continue
+                if any(tok in ch for tok in ("self", "himself", "herself", "guest")) and (not want_doc or 99 not in gids):
+                    continue
+                tid = int(r["id"])
+                tids.add(tid)
+                eps = int(r.get("episode_count") or 1)
+                if tid not in best_ep or eps > best_ep[tid]:
+                    best_ep[tid] = eps
+                if tid not in raw_shows or (r.get("vote_count") or 0) > (raw_shows[tid].get("vote_count") or 0):
+                    raw_shows[tid] = r
+            per_sets.append(tids)
+            for tid, eps in best_ep.items():
+                actor_hits.setdefault(tid, []).append((names[aid], eps))
+
+        for did in f.directors:
+            cr = by_id.get(did) or {}
+            tids = set()
+            for r in cr.get("crew") or []:
+                if not r.get("id") or (set(r.get("genre_ids") or []) & skip_genres):
+                    continue
+                job = (r.get("job") or "").strip()
+                dept = (r.get("department") or "").strip()
+                if job not in ("Creator", "Co-Creator", "Director", "Series Director", "Executive Producer") and dept != "Directing":
+                    continue
+                tid = int(r["id"])
+                tids.add(tid)
+                if tid not in raw_shows or (r.get("vote_count") or 0) > (raw_shows[tid].get("vote_count") or 0):
+                    raw_shows[tid] = r
+            per_sets.append(tids)
+            for tid in tids:
+                if names[did] not in director_hits.setdefault(tid, []):
+                    director_hits[tid].append(names[did])
+
+        if not per_sets:
+            return {}
+        valid = set.intersection(*per_sets) if f.people_mode == "all" else set.union(*per_sets)
+        out = {}
+        for tid in valid:
+            acts = sorted(actor_hits.get(tid, []), key=lambda x: -x[1])
+            dirs = director_hits.get(tid, [])
+            out[tid] = {
+                "raw": raw_shows[tid],
+                "picked_actors": acts,
+                "picked_directors": dirs,
+                "match_count": len(acts) + len(dirs),
+            }
+        return out
+
     async def recommend(self, profile_id=None, mood="normal", strategy="match", device="tv", companion="alone",
                         hour=20, weekday=6, month=1, n=20, lang="en-US", region="TR", exclude=(), filters: Filters = None,
                         weather=None, discovery="balanced", seed=None, round_=0, recent=()):
@@ -300,7 +382,13 @@ class TVRecommender:
         recent_list = [int(x) for x in list(recent)[-80:]]
         ctx["recent"] = set(recent_list)
         ctx["recent_idx"] = {tid: i for i, tid in enumerate(recent_list)}
-        excl = set(int(x) for x in exclude) | um["watched"]
+        base_excl = set(int(x) for x in exclude)
+        excl = base_excl | um["watched"]
+        person_pool = await self._person_tv_pool(f)
+        if person_pool is not None:
+            if not any(tid not in excl for tid in person_pool) and any(tid not in base_excl for tid in person_pool):
+                excl = base_excl
+                ctx["rewatch_fallback"] = True
         gids = list(dict.fromkeys(MOVIE_TO_TV_ID[g] for g in (f.genres or ctx["boost"]) if g in MOVIE_TO_TV_ID))
         if not f.genres:
             gids = gids[:4]
@@ -321,49 +409,59 @@ class TVRecommender:
         mv = 10 if f.providers else (40 if f.countries else 200)
         rnd = max(0, min(int(round_ or 0), 10))
         tasks, meta = [], []
-        seeds = [x for x in um["films"] if x["weight"] > 0]
-        seeds = (seeds[12 * rnd:12 * rnd + 12] or seeds[:12]) if rnd else seeds[:12]
-        for fl in seeds:
-            tasks.append(self.tmdb.tv_recommendations(fl["tmdb_id"]))
-            meta.append(("tmdb_rec", fl["title"]))
-        for page in range(1, min(4 * (rnd + 1), 15) + 1):  # deeper pages on every round, earlier pages kept
-            tasks.append(self.tmdb.tv_discover(gids, page=page, min_votes=mv, without_genres=WG, **extra))
-            meta.append(("discover", None))
-        for page in range(1, min(2 * (rnd + 1), 8) + 1):
-            tasks.append(self.tmdb.tv_discover(gids, page=page, min_votes=mv, sort="popularity.desc",
-                                               without_genres=WG, **extra))
-            meta.append(("discover", None))
-        # TMDB has no Romance / Horror / Thriller genre for TV -> use keywords for those moods
-        kw_genres = [g for g in (f.genres or ctx["boost"]) if g in KEYWORD_GENRES]
-        for g in kw_genres[:2]:
-            kids = await self.tmdb.keyword_ids(*KEYWORD_GENRES[g][:2])
-            if kids:
-                for page in range(1, min(2 * (rnd + 1), 8) + 1):
-                    tasks.append(self.tmdb.tv_discover([], page=page, min_votes=max(20, mv // 2), sort="vote_average.desc",
-                                                       with_keywords="|".join(map(str, kids)),
-                                                       without_genres="10763,10767,10764,10766,16" if g != "Romance" else WG,
-                                                       **extra))
-                    meta.append((f"kw:{g}", None))
-        kids = mood_keyword_ids(ctx.get("effective_mood"))
-        if kids:      # shows that really deliver the mood ("feel" keywords: grief, slapstick, haunted house ...)
+        if not f.only_watchlist and person_pool is None:
+            seeds = [x for x in um["films"] if x["weight"] > 0]
+            seeds = (seeds[12 * rnd:12 * rnd + 12] or seeds[:12]) if rnd else seeds[:12]
+            for fl in seeds:
+                tasks.append(self.tmdb.tv_recommendations(fl["tmdb_id"]))
+                meta.append(("tmdb_rec", fl["title"]))
+            for page in range(1, min(4 * (rnd + 1), 15) + 1):  # deeper pages on every round, earlier pages kept
+                tasks.append(self.tmdb.tv_discover(gids, page=page, min_votes=mv, without_genres=WG, **extra))
+                meta.append(("discover", None))
             for page in range(1, min(2 * (rnd + 1), 8) + 1):
-                tasks.append(self.tmdb.tv_discover(gids if f.genres else [], page=page, min_votes=max(20, mv // 2),
-                                                   with_keywords="|".join(map(str, kids)),
+                tasks.append(self.tmdb.tv_discover(gids, page=page, min_votes=mv, sort="popularity.desc",
                                                    without_genres=WG, **extra))
-                meta.append(("moodkw", None))
-        recent = {"first_air_date.gte": "2020-01-01", **extra}
-        tasks.append(self.tmdb.tv_discover(gids, sort="popularity.desc", min_votes=max(20, mv // 2),
-                                           without_genres=WG, **recent))
-        meta.append(("discover", None))
-        if not f.active:
-            tasks.append(self.tmdb.tv_trending())
-            meta.append(("trending", None))
-        if f.only_watchlist:              # pick only from my watchlist
-            for t in tasks:
-                t.close()                 # created but not needed
-            tasks, meta = [], []
+                meta.append(("discover", None))
+            # TMDB has no Romance / Horror / Thriller genre for TV -> use keywords for those moods
+            kw_genres = [g for g in (f.genres or ctx["boost"]) if g in KEYWORD_GENRES]
+            for g in kw_genres[:2]:
+                kids = await self.tmdb.keyword_ids(*KEYWORD_GENRES[g][:2])
+                if kids:
+                    for page in range(1, min(2 * (rnd + 1), 8) + 1):
+                        tasks.append(self.tmdb.tv_discover([], page=page, min_votes=max(20, mv // 2), sort="vote_average.desc",
+                                                           with_keywords="|".join(map(str, kids)),
+                                                           without_genres="10763,10767,10764,10766,16" if g != "Romance" else WG,
+                                                           **extra))
+                        meta.append((f"kw:{g}", None))
+            kids = mood_keyword_ids(ctx.get("effective_mood"))
+            if kids:      # shows that really deliver the mood ("feel" keywords: grief, slapstick, haunted house ...)
+                for page in range(1, min(2 * (rnd + 1), 8) + 1):
+                    tasks.append(self.tmdb.tv_discover(gids if f.genres else [], page=page, min_votes=max(20, mv // 2),
+                                                       with_keywords="|".join(map(str, kids)),
+                                                       without_genres=WG, **extra))
+                    meta.append(("moodkw", None))
+            recent_p = {"first_air_date.gte": "2020-01-01", **extra}
+            tasks.append(self.tmdb.tv_discover(gids, sort="popularity.desc", min_votes=max(20, mv // 2),
+                                               without_genres=WG, **recent_p))
+            meta.append(("discover", None))
+            if not f.active:
+                tasks.append(self.tmdb.tv_trending())
+                meta.append(("trending", None))
         results = await asyncio.gather(*tasks)
         pool = {}
+        if person_pool is not None and not f.only_watchlist:
+            for tid, pinfo in person_pool.items():
+                if tid in excl:
+                    continue
+                r = pinfo["raw"]
+                if (r.get("vote_count") or 0) < 3:
+                    continue
+                c = self._cand(r, "discover")
+                c["picked_actors"] = pinfo["picked_actors"]
+                c["picked_directors"] = pinfo["picked_directors"]
+                c["person_matches"] = pinfo["match_count"]
+                if f.check(c, tv=True):
+                    pool[tid] = c
         for (src, seed), res in zip(meta, results):
             for r in res or []:
                 if r["id"] in excl or (r.get("vote_count") or 0) < (5 if f.providers else (10 if (f.countries or f.runtime_mode == "short") else 30)):
@@ -393,11 +491,17 @@ class TVRecommender:
                     pool[c["tmdb_id"]]["mood_kw"] = pool[c["tmdb_id"]].get("mood_kw") or c.get("mood_kw", False)
                 else:
                     pool[c["tmdb_id"]] = c
-        wl = [t for t in um["watchlist"] - excl]
+        wl = [t for t in um["watchlist"] - excl if (person_pool is None or t in person_pool)]
         missing = [t for t in wl if t not in pool]
         for tid, d in zip(missing, await asyncio.gather(*(self.tmdb.get(f"/tv/{t}", language="en-US") for t in missing))):
             if d:
-                pool[tid] = self._cand(d, "watchlist")
+                c = self._cand(d, "watchlist")
+                if person_pool is not None and tid in person_pool:
+                    pinfo = person_pool[tid]
+                    c["picked_actors"] = pinfo["picked_actors"]
+                    c["picked_directors"] = pinfo["picked_directors"]
+                    c["person_matches"] = pinfo["match_count"]
+                pool[tid] = c
         for tid in wl:
             if tid in pool:
                 pool[tid]["sources"].add("watchlist")
@@ -422,12 +526,14 @@ class TVRecommender:
                     if g not in c["genres"] and kws & set(words):
                         c["genres"] = c["genres"] + [g]
         best = [c for c in best if f.check(c, strict=True, tv=True)]
-        best = [c for c in best if (self._eff(c) or 7) >= 6.0 or (f.only_watchlist and "watchlist" in c["sources"])]
+        tv_floor = 5.2 if f.people_active else 6.0
+        floored = [c for c in best if (self._eff(c) or 7) >= tv_floor or (f.only_watchlist and "watchlist" in c["sources"])]
+        best = floored if (floored or not f.people_active) else best
         if not best:
             return {"items": [], "context": ctx}
         self._score(best, um, ctx)
         from .recommender import Recommender
-        best = Recommender._mood_gate(best, ctx, n)
+        best = Recommender._mood_gate(best, ctx, n, soft=f.people_active)
         if not f.only_watchlist:
             best = Recommender._cap_watchlist(best, n, lambda c: "watchlist" in c["sources"])
         final = Recommender._mmr(best, n)
@@ -508,19 +614,24 @@ class TVRecommender:
             if sh_share is not None and sh_share < 0.04 and is_superhero(c.get("title"), c.get("kw")):
                 final *= 0.55
             mood = ctx.get("effective_mood")
+            strong_kw = {"sad", "cry", "angry", "mindfuck", "survival", "true_story", "dark_comedy", "psych_thriller", "crime_noir", "inspiring"}
+            if mood == "scifi_epic" and is_superhero(c.get("title"), c.get("kw")):
+                final *= 0.65
             if mood_keyword_ids(mood):
                 if c.get("mood_kw") or mood_keyword_hit(mood, c.get("kw")):
-                    final *= 1.5 if mood in ("sad", "angry") else 1.3
-                    c_r = ("tearjerker", None) if mood == "sad" else ("mood_kw", mood)
+                    final *= 1.75 if mood == "cry" else (1.5 if mood in strong_kw else 1.3)
+                    c_r = ("tearjerker", None) if mood in ("sad", "cry") else ("mood_kw", mood)
                     reasons.insert(0, c_r)
                 else:
-                    final *= 0.8 if mood in ("sad", "angry") else 0.92
-            # TMDB lumps "Sci-Fi & Fantasy" together: fantasy romances (K-dramas etc.) are not "thought-provoking"
-            if mood == "thoughtful":
-                if "Fantasy" in c["genres"]:
+                    final *= 0.72 if mood in ("cry", "true_story", "survival", "mindfuck") else (0.8 if mood in strong_kw else 0.92)
+            # TMDB lumps "Sci-Fi & Fantasy" together: separate sci-fi / thought-provoking from fantasy romances
+            if mood in ("thoughtful", "mindfuck", "scifi_epic"):
+                if "Fantasy" in c["genres"] and mood != "scifi_epic":
                     final *= 0.6
                 if "Romance" in c["genres"]:
                     final *= 0.7
+            elif mood == "fantasy_world" and mood_keyword_hit("scifi_epic", c.get("kw")) and not mood_keyword_hit("fantasy_world", c.get("kw")):
+                final *= 0.7
             if ctx.get("effective_mood") == "scared" and "Horror" in c["genres"]:
                 final *= 1.4                     # "scare me": real horror before crime thrillers
             if ctx.get("discovery") == "gems":
@@ -530,6 +641,17 @@ class TVRecommender:
             if ctx.get("seed"):
                 jitter = 1 + 0.22 * float(np.random.default_rng((int(ctx["seed"]) * 1000003 + c["tmdb_id"]) % (2**32)).standard_normal())
                 final *= max(0.55, min(1.55, jitter))
+            if c.get("picked_actors") and not c.get("picked_directors"):
+                max_eps = max(epc for _, epc in c["picked_actors"])
+                final *= 1.08 if max_eps >= 4 else (0.94 if max_eps >= 2 else 0.65)
+            if c.get("person_matches", 0) >= 2:
+                final *= 1.45 * (1 + 0.12 * (c["person_matches"] - 2))
+            if c.get("picked_actors"):
+                reasons.insert(0, ("picked_actor", ", ".join(a for a, _ in c["picked_actors"][:2])))
+            if c.get("picked_directors"):
+                reasons.insert(0, ("picked_director", ", ".join(c["picked_directors"][:2])))
+            if ctx.get("rewatch_fallback") and c["tmdb_id"] in um["watched"]:
+                reasons.append(("rewatch_pick", None))
             c["score"] = float(final)
             c["reasons"] = reasons
             c["_vec"] = V[k]
@@ -583,9 +705,11 @@ class TVRecommender:
             "seasons": d.get("number_of_seasons"), "episodes": d.get("number_of_episodes"), "status": d.get("status"),
             "networks": [{"name": n["name"], "logo": img(n.get("logo_path"), "w92")} for n in d.get("networks", [])][:3],
             "directors": [c["name"] for c in d.get("created_by", [])],
+            "director_list": [{"id": c.get("id"), "name": c["name"], "photo": img(c.get("profile_path"), "w185")}
+                              for c in d.get("created_by", [])],
             "languages": [l.get("english_name") for l in d.get("spoken_languages", [])],
             "keywords": [k["name"] for k in (d.get("keywords") or {}).get("results", [])][:14],
-            "cast": [{"name": c["name"], "character": (c.get("roles") or [{}])[0].get("character"),
+            "cast": [{"id": c.get("id"), "name": c["name"], "character": (c.get("roles") or [{}])[0].get("character"),
                       "photo": img(c.get("profile_path"), "w185")} for c in cast],
             "trailer": vids[0]["key"] if vids else None,
             "videos": [{"key": v["key"], "name": v["name"], "type": v["type"], "lang": v.get("iso_639_1")} for v in vids[:6]],

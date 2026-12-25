@@ -38,12 +38,12 @@
 
 | Kategori | Neler Sunuyor? |
 |---|---|
-| 🎭 **12 Ruh Hâli & Strateji** | Komik, İyi Hisset, Rahat, Romantik, Duygusal, Nostaljik, Düşündürücü, Gizem & Sürpriz, Aksiyon & Macera, Gerilim & İntikam, Korku, Fark Etmez — üstelik **"Moduma eşlik et"** veya **"Modumu değiştir"** seçimiyle. |
+| 🎭 **24 Ruh Hâli & İzleme Tarzı** | Komik, **Kara Mizah**, İyi Hisset, **Sıcak & Samimi**, Rahat, Romantik, Duygusal, **Ağlamak İçin**, Nostaljik, **İlham & Başarı**, Düşündürücü, **Beyin Yakan**, Gizem & Sürpriz, **Psikolojik Gerilim**, **Suç & Soygun**, Gerilim & İntikam, Aksiyon & Macera, **Hayatta Kalma**, **Bilim Kurgu & Uzay**, **Fantastik Evren**, **Gerçek Hikâye**, **Destansı & Savaş**, Korku, Fark Etmez — üstelik **"Moduma eşlik et"** veya **"Modumu değiştir"** seçimiyle. |
 | 🌦️ **Canlı Bağlam Farkındalığı** | Günün dilimi, hafta içi/sonu, mevsim, **anlık hava durumu** (Open-Meteo, konum veya şehir), cihaz türü *(telefon / tablet / bilgisayar / TV)* ve eşlikçi *(tek / partner / arkadaş / aile)*. |
 | 🎞️ **Letterboxd & Dizi Profili** | Letterboxd kullanıcı adıyla hızlı bağlantı (resmi RSS) + tam geçmiş & watchlist için **ZIP/CSV dışa aktarım** yükleme. Diziler için CSV yükleme veya uygulama içi puanlama & izleme listesi. |
 | 💑 **Birlikte İzle (Watch Together)** | İki farklı Letterboxd profilini birleştirerek ikinizin de izlemediği, ortak zevkinize uyan filmleri öne çıkarır. |
 | 💎 **Keşif Modu & "Farklı Öner"** | *Popüler*, *Dengeli* veya *Gizli Hazineler* modu; sağ alttaki **Farklı öner** butonu gösterilenleri dışlayarak her tıkta taze bir karışım sunar. |
-| 📺 **Platform & Detaylı Filtreler** | Netflix, Prime Video, Disney+, HBO Max, tabii, TOD, Exxen, GAİN, TV+, BluTV… + süre (kısa film dahil), tür dahil/hariç, ülke, yıl aralığı, minimum puan ve **"Sadece watchlist'imden öner"**. |
+| 📺 **Platform, Oyuncu & Yönetmen Filtreleri** | **İzlemek istediğin oyuncuları veya yönetmeni** seçme *(birlikte/ayrı moduyla)* + Netflix, Prime Video, Disney+, HBO Max, tabii, TOD, Exxen, GAİN, TV+, BluTV… + süre (kısa film dahil), tür dahil/hariç, ülke, yıl aralığı, minimum puan ve **"Sadece watchlist'imden öner"**. |
 | 🎬 **Zengin Detay Ekranı** | YouTube fragmanı, oyuncular, yönetmen, konu, TMDB / IMDb / MovieLens *(+ opsiyonel Rotten Tomatoes & Metacritic)* puanları, **nereden izlenir** (JustWatch), sezon/bölüm takibi. |
 | 💡 **Açıklanabilir Öneriler** | Her öneri neden seçildiğini anlatır: *"Blade Runner'ı sevdiğin için"*, *"Sevdiğin yönetmen"*, *"Watchlist'inde"*, *"Yağmurlu güne yakışır"*, *"Gizli hazine"*… |
 | 📊 **Kişisel İstatistikler** | İzleme geçmişi, puan dağılımı, en çok izlenen ve en yüksek puan verilen türler, dönem grafikleri. |

@@ -170,6 +170,20 @@ class TMDB:
         d = await self.get("/search/tv", query=query, language=lang, include_adult="false")
         return (d or {}).get("results", [])
 
+    # ------------------------------------------------------------------ people (actors & directors)
+    async def person_search(self, query, lang="en-US"):
+        d = await self.get("/search/person", query=query, language=lang, include_adult="false", ttl=24 * 3600)
+        return (d or {}).get("results", [])
+
+    async def person_info(self, person_id, lang="en-US"):
+        return await self.get(f"/person/{int(person_id)}", language=lang, ttl=30 * 24 * 3600)
+
+    async def person_movie_credits(self, person_id, lang="en-US"):
+        return await self.get(f"/person/{int(person_id)}/movie_credits", language=lang, ttl=7 * 24 * 3600)
+
+    async def person_tv_credits(self, person_id, lang="en-US"):
+        return await self.get(f"/person/{int(person_id)}/tv_credits", language=lang, ttl=7 * 24 * 3600)
+
     async def keyword_ids(self, *names):
         """TMDB keyword ids for words like 'romance' (cached for a month)."""
         ids = []

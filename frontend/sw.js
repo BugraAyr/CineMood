@@ -1,5 +1,5 @@
 // Minimal service worker: caches the app shell so CineMood can be installed as a PWA on a phone.
-const CACHE = "cinemood-v2";
+const CACHE = "cinemood-v3";
 const SHELL = ["/", "/assets/styles.css", "/assets/app.js", "/assets/i18n.js", "/assets/icon.svg", "/manifest.webmanifest"];
 
 self.addEventListener("install", e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL))));

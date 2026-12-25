@@ -126,6 +126,10 @@ class RecommendRequest(BaseModel):
     year_to: Optional[int] = Field(None, ge=1900, le=2100)
     min_rating: Optional[float] = Field(None, ge=0, le=10)
     providers: List[int] = []
+    actors: List[int] = []
+    directors: List[int] = []
+    people_mode: str = Field("any", pattern="^(any|all)$")
+    person_names: dict = {}
     recent: List[int] = []                   # shown recently -> mildly pushed down, so a new request gives a fresh mix
     only_watchlist: bool = False
     disliked: List[int] = []                 # "not interested" films -> similar ones are pushed down
@@ -143,7 +147,9 @@ class RecommendRequest(BaseModel):
                        countries=[c.upper() for c in self.countries],
                        year_from=self.year_from or (2015 if self.only_new else None), year_to=self.year_to,
                        min_rating=self.min_rating, max_runtime=getattr(self, "max_runtime", None),
-                       providers=self.providers, region=self.region.upper(), only_watchlist=self.only_watchlist)
+                       providers=self.providers, region=self.region.upper(), only_watchlist=self.only_watchlist,
+                       actors=self.actors, directors=self.directors, people_mode=self.people_mode,
+                       person_names=self.person_names)
 
 
 class ConnectRequest(BaseModel):
@@ -172,6 +178,10 @@ class TVRecommendRequest(BaseModel):
     year_to: Optional[int] = Field(None, ge=1900, le=2100)
     min_rating: Optional[float] = Field(None, ge=0, le=10)
     providers: List[int] = []
+    actors: List[int] = []
+    directors: List[int] = []
+    people_mode: str = Field("any", pattern="^(any|all)$")
+    person_names: dict = {}
     recent: List[int] = []                   # shown recently -> mildly pushed down, so a new request gives a fresh mix
     only_watchlist: bool = False
     disliked: List[int] = []                 # "not interested" films -> similar ones are pushed down
@@ -189,7 +199,9 @@ class TVRecommendRequest(BaseModel):
                        countries=[c.upper() for c in self.countries],
                        year_from=self.year_from or (2015 if self.only_new else None), year_to=self.year_to,
                        min_rating=self.min_rating, max_runtime=getattr(self, "max_runtime", None),
-                       providers=self.providers, region=self.region.upper(), only_watchlist=self.only_watchlist)
+                       providers=self.providers, region=self.region.upper(), only_watchlist=self.only_watchlist,
+                       actors=self.actors, directors=self.directors, people_mode=self.people_mode,
+                       person_names=self.person_names)
 
 
 class LogShowRequest(BaseModel):
@@ -439,6 +451,11 @@ async def get_weather(lat: Optional[float] = None, lon: Optional[float] = None, 
 @app.get("/api/search")
 async def search(q: str, lang: str = "tr"):
     return await rec().search(q, lang_code(lang))
+
+
+@app.get("/api/person/search")
+async def person_search(q: str, role: str = "any", lang: str = "tr"):
+    return await rec().search_people(q, role=role, lang=lang_code(lang))
 
 
 # ----------------------------------------------------------------------------- TV series

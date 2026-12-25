@@ -25,16 +25,29 @@ class Filters:
     max_runtime: Optional[int] = None    # legacy
     providers: List[int] = field(default_factory=list)   # "only on my streaming services"
     only_watchlist: bool = False                          # pick only from my watchlist
+    actors: List[int] = field(default_factory=list)       # selected TMDB actor person IDs
+    directors: List[int] = field(default_factory=list)    # selected TMDB director person IDs
+    people_mode: str = "any"                              # "any" (OR) | "all" (together in the same title)
+    person_names: dict = field(default_factory=dict)      # optional {str(person_id): name} for explanation chips
     region: str = "TR"
 
     def __post_init__(self):
         if self.year_from and self.year_to and self.year_from > self.year_to:
             self.year_from, self.year_to = self.year_to, self.year_from
+        self.actors = list(dict.fromkeys(int(x) for x in (self.actors or []) if x))
+        self.directors = list(dict.fromkeys(int(x) for x in (self.directors or []) if x))
+        if self.people_mode not in ("any", "all"):
+            self.people_mode = "any"
+
+    @property
+    def people_active(self):
+        return bool(self.actors or self.directors)
 
     @property
     def active(self):
         return bool(self.genres or self.exclude_genres or self.countries or self.year_from or self.year_to
-                    or self.min_rating or self.runtime_mode != "any" or self.max_runtime or self.providers)
+                    or self.min_rating or self.runtime_mode != "any" or self.max_runtime or self.providers
+                    or self.actors or self.directors)
 
     def runtime_range(self):
         lo, hi = {"short": (1, SHORT_MAX), "lt90": (SHORT_MAX + 1, 90), "90to120": (90, 120),

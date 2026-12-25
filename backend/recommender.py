@@ -414,6 +414,90 @@ class Recommender:
             out.append(c)
         return out
 
+    async def resolve_person_names(self, f: Filters):
+        ids = list(dict.fromkeys((f.actors or []) + (f.directors or [])))
+        provided = {str(k): str(v).strip() for k, v in (f.person_names or {}).items() if v}
+        out = {pid: provided[str(pid)] for pid in ids if str(pid) in provided}
+        missing = [pid for pid in ids if pid not in out]
+        if missing and self.tmdb.available:
+            infos = await asyncio.gather(*(self.tmdb.person_info(pid) for pid in missing))
+            for pid, info in zip(missing, infos):
+                out[pid] = (info or {}).get("name") or f"#{pid}"
+        for pid in missing:
+            out.setdefault(pid, f"#{pid}")
+        return out
+
+    async def _person_movie_pool(self, f: Filters):
+        """Exact filmography lookup for selected actors and/or directors via TMDB /person/{id}/movie_credits."""
+        if not f.people_active or not self.tmdb.available:
+            return None
+        names = await self.resolve_person_names(f)
+        uniq_ids = list(dict.fromkeys(f.actors + f.directors))
+        raw_credits = await asyncio.gather(*(self.tmdb.person_movie_credits(pid) for pid in uniq_ids))
+        by_id = dict(zip(uniq_ids, raw_credits))
+        want_doc = "Documentary" in (f.genres or [])
+
+        per_sets = []
+        actor_hits = {}     # tid -> list[(name, order)]
+        director_hits = {}  # tid -> list[name]
+        raw_movies = {}     # tid -> tmdb movie dict
+
+        for aid in f.actors:
+            cr = by_id.get(aid) or {}
+            tids = set()
+            best_order = {}
+            for r in cr.get("cast") or []:
+                if r.get("adult") or not r.get("id"):
+                    continue
+                ch = (r.get("character") or "").strip().lower()
+                if "archive footage" in ch or "uncredited" in ch:
+                    continue
+                gids = r.get("genre_ids") or []
+                if not want_doc and 99 in gids and (not ch or any(tok in ch for tok in ("self", "himself", "herself", "narrator", "host"))):
+                    continue
+                tid = int(r["id"])
+                tids.add(tid)
+                ord_val = int(r.get("order")) if isinstance(r.get("order"), int) else 99
+                if tid not in best_order or ord_val < best_order[tid]:
+                    best_order[tid] = ord_val
+                if tid not in raw_movies or (r.get("vote_count") or 0) > (raw_movies[tid].get("vote_count") or 0):
+                    raw_movies[tid] = r
+            per_sets.append(tids)
+            for tid, ord_val in best_order.items():
+                actor_hits.setdefault(tid, []).append((names[aid], ord_val))
+
+        for did in f.directors:
+            cr = by_id.get(did) or {}
+            tids = set()
+            for r in cr.get("crew") or []:
+                if r.get("adult") or not r.get("id"):
+                    continue
+                if (r.get("job") or "") not in ("Director", "Co-Director"):
+                    continue
+                tid = int(r["id"])
+                tids.add(tid)
+                if tid not in raw_movies or (r.get("vote_count") or 0) > (raw_movies[tid].get("vote_count") or 0):
+                    raw_movies[tid] = r
+            per_sets.append(tids)
+            for tid in tids:
+                if names[did] not in director_hits.setdefault(tid, []):
+                    director_hits[tid].append(names[did])
+
+        if not per_sets:
+            return {}
+        valid = set.intersection(*per_sets) if f.people_mode == "all" else set.union(*per_sets)
+        out = {}
+        for tid in valid:
+            acts = sorted(actor_hits.get(tid, []), key=lambda x: x[1])
+            dirs = director_hits.get(tid, [])
+            out[tid] = {
+                "raw": raw_movies[tid],
+                "picked_actors": acts,
+                "picked_directors": dirs,
+                "match_count": len(acts) + len(dirs),
+            }
+        return out
+
     async def _external_candidates(self, um: UserModel, ctx, lang, f: Filters, rnd=0):
         """rnd = how many times "recommend different" was pressed: each round digs into deeper TMDB pages,
         so the pool never runs dry while already-shown films are being excluded."""
@@ -463,7 +547,7 @@ class Recommender:
         kids = mood_keyword_ids(ctx.get("effective_mood"))
         if kids:
             # films that really deliver the mood: genre + "feel" keywords (grief / slapstick / haunted house ...)
-            kgids = gids if f.genres else ([GENRE_NAME_TO_ID["Drama"]] if ctx["effective_mood"] == "sad" else gids)
+            kgids = gids if f.genres else ([GENRE_NAME_TO_ID["Drama"]] if ctx["effective_mood"] in ("sad", "cry") else gids)
             kw = {**extra, "with_keywords": "|".join(str(x) for x in kids)}
             for page in range(1, min(3 * (rnd + 1), 12) + 1):
                 tasks.append(self.tmdb.discover(kgids, page=page, min_votes=max(10, mv // 2), **kw))
@@ -589,12 +673,15 @@ class Recommender:
             if sh_share is not None and sh_share < 0.04 and is_superhero(c.get("title"), c.get("kw")):
                 final *= 0.55
             mood = ctx.get("effective_mood")
-            if mood_keyword_ids(mood):   # keywords show the film really delivers the mood (e.g. "sad" = makes you cry)
+            strong_kw = {"sad", "cry", "angry", "mindfuck", "survival", "true_story", "dark_comedy", "psych_thriller", "crime_noir", "inspiring"}
+            if mood == "scifi_epic" and is_superhero(c.get("title"), c.get("kw")):
+                final *= 0.65
+            if mood_keyword_ids(mood):   # keywords show the film really delivers the mood (e.g. "cry" = makes you cry)
                 if c.get("mood_kw") or mood_keyword_hit(mood, c.get("kw")):
-                    final *= 1.5 if mood in ("sad", "angry") else 1.3
-                    ctx_reasons = [("tearjerker", None) if mood == "sad" else ("mood_kw", mood)] + ctx_reasons
+                    final *= 1.75 if mood == "cry" else (1.5 if mood in strong_kw else 1.3)
+                    ctx_reasons = [("tearjerker", None) if mood in ("sad", "cry") else ("mood_kw", mood)] + ctx_reasons
                 else:
-                    final *= 0.8 if mood in ("sad", "angry") else 0.92
+                    final *= 0.72 if mood in ("cry", "true_story", "survival", "mindfuck") else (0.8 if mood in strong_kw else 0.92)
             rec_idx = ctx.get("recent_idx") or {}
             if c["tmdb_id"] in rec_idx:
                 total_r = max(1, len(rec_idx) - 1)
@@ -626,7 +713,19 @@ class Recommender:
             hit = max(((dirs[d], d) for d in c.get("directors") or [] if d in dirs), default=None)
             if hit:
                 final *= 1 + 0.2 * hit[0]
-                reasons.insert(0, ("director", hit[1]))
+                if not c.get("picked_directors"):
+                    reasons.insert(0, ("director", hit[1]))
+            if c.get("picked_actors") and not c.get("picked_directors"):
+                min_ord = min(o for _, o in c["picked_actors"])
+                final *= 1.06 if min_ord <= 5 else (0.92 if min_ord <= 12 else 0.68)
+            if c.get("person_matches", 0) >= 2:
+                final *= 1.45 * (1 + 0.12 * (c["person_matches"] - 2))
+            if c.get("picked_actors"):
+                reasons.insert(0, ("picked_actor", ", ".join(a for a, _ in c["picked_actors"][:2])))
+            if c.get("picked_directors"):
+                reasons.insert(0, ("picked_director", ", ".join(c["picked_directors"][:2])))
+            if ctx.get("rewatch_fallback") and c["tmdb_id"] in um.watched:
+                reasons.append(("rewatch_pick", None))
             if quality[k] > 0.9:
                 reasons.append(("acclaimed", None))
             if "trending" in c["sources"]:
@@ -640,7 +739,7 @@ class Recommender:
         return np.array(finals)
 
     @staticmethod
-    def _mood_gate(cands, ctx, n):
+    def _mood_gate(cands, ctx, n, soft=False):
         """Hard guarantee: with a mood picked, only films that really fit it are shown
         (a core genre, and not a primary genre that contradicts the mood), unless that leaves too few."""
         if not ctx["boost"]:
@@ -667,6 +766,21 @@ class Recommender:
         for t in tiers[:2]:
             if len(t) >= n:
                 return t
+        if soft:
+            # when constrained to a chosen actor/director's filmography, show mood matches first,
+            # but fall back to their best remaining titles if they have very few films in this mood
+            if len(tiers[1]) >= 3:
+                return tiers[1]
+            ordered = list(tiers[1])
+            seen_ids = {c["tmdb_id"] for c in ordered}
+            for pool_tier in (tiers[2], sorted(cands, key=lambda c: -c["score"])):
+                for c in pool_tier:
+                    if c["tmdb_id"] not in seen_ids:
+                        ordered.append(c)
+                        seen_ids.add(c["tmdb_id"])
+                if len(ordered) >= min(n, len(cands)):
+                    break
+            return ordered
         # never pad with films whose main genre contradicts the mood (e.g. a drama for "funny"):
         # a shorter list is better than a wrong one
         return tiers[1]
@@ -720,15 +834,26 @@ class Recommender:
         recent_list = [int(x) for x in list(recent)[-80:]]
         ctx["recent"] = set(recent_list)
         ctx["recent_idx"] = {tid: i for i, tid in enumerate(recent_list)}
-        excl = set(int(x) for x in exclude) | um.watched
+        base_excl = set(int(x) for x in exclude)
+        excl = base_excl | um.watched
         rnd = max(0, min(int(round_ or 0), 10))           # "recommend different" round
+
+        person_pool = await self._person_movie_pool(f)
+        if person_pool is not None:
+            if not any(tid not in excl for tid in person_pool) and any(tid not in base_excl for tid in person_pool):
+                excl = base_excl
+                ctx["rewatch_fallback"] = True
 
         # ---- 1) catalog pool (vectorised pre-ranking)
         cat = e.catalog
         if f.only_watchlist:
             mask = cat["tmdbId"].isin(list(um.watchlist)) & ~cat["tmdbId"].isin(excl)
+        elif person_pool is not None:
+            mask = cat["tmdbId"].isin(list(person_pool.keys())) & ~cat["tmdbId"].isin(excl)
         else:
             mask = (~cat["tmdbId"].isin(excl)) & (cat["vote_count"].fillna(0) >= 30)
+        if f.only_watchlist and person_pool is not None:
+            mask &= cat["tmdbId"].isin(list(person_pool.keys()))
         if f.active:
             if not hasattr(self, "_cat_records"):
                 self._cat_records = [{"genres": g, "year": None if _nan(y) else int(y), "vote_average": v,
@@ -762,21 +887,41 @@ class Recommender:
         pool = {}
         for i in top:
             c = self._cand_from_row(i, cat.loc[i])
+            if person_pool is not None and c["tmdb_id"] in person_pool:
+                pinfo = person_pool[c["tmdb_id"]]
+                c["picked_actors"] = pinfo["picked_actors"]
+                c["picked_directors"] = pinfo["picked_directors"]
+                c["person_matches"] = pinfo["match_count"]
             m, _ = e.context.score(ctx, c["genres"], c["runtime"], c["year"])
             c["_pre"] = m * pre[np.where(idx == i)[0][0]]
             if mood_keyword_hit(ctx.get("effective_mood"), c.get("kw")):
-                c["_pre"] *= 1.4
+                c["_pre"] *= 1.65 if ctx.get("effective_mood") in ("cry", "true_story", "survival", "mindfuck") else 1.4
             pool[c["tmdb_id"]] = c
         pool = dict(sorted(pool.items(), key=lambda kv: -kv[1]["_pre"])[:(300 if (f.active or rnd) else 160)])
 
-        # ---- 2) live TMDB pool  (short films / small countries / one service have far fewer votes)
-        min_votes = 5 if f.providers else (10 if (f.runtime_mode == "short" or f.countries) else 50)
-        for c in await self._external_candidates(um, ctx, lang, f, rnd):
+        # ---- 2) live TMDB pool  (short films / small countries / one service / chosen person have far fewer votes)
+        min_votes = 3 if person_pool is not None else (5 if f.providers else (10 if (f.runtime_mode == "short" or f.countries) else 50))
+        if person_pool is not None:
+            ext_cands = []
+            wl_cands = {c["tmdb_id"]: c for c in self._watchlist_candidates(um)}
+            target_ids = (set(wl_cands.keys()) & set(person_pool.keys())) if f.only_watchlist else set(person_pool.keys())
+            for tid in target_ids:
+                pinfo = person_pool[tid]
+                c = self._cand_from_tmdb(pinfo["raw"], "watchlist" if tid in wl_cands else "discover")
+                if tid in wl_cands:
+                    c["sources"].add("watchlist")
+                c["picked_actors"] = pinfo["picked_actors"]
+                c["picked_directors"] = pinfo["picked_directors"]
+                c["person_matches"] = pinfo["match_count"]
+                ext_cands.append(c)
+        else:
+            ext_cands = await self._external_candidates(um, ctx, lang, f, rnd)
+        for c in ext_cands:
             if c["tmdb_id"] in excl or not f.check(c):
                 continue
             # items from unfiltered sources (seed recommendations, trending) with unknown runtime / country
             # would crowd out the filtered discover results -> skip them when such a filter is active
-            if not c.get("filter_ok") and c["row"] is None and "watchlist" not in c["sources"] and (
+            if person_pool is None and not c.get("filter_ok") and c["row"] is None and "watchlist" not in c["sources"] and (
                     (f.runtime_mode != "any" and c["runtime"] is None) or (f.countries and not c.get("countries"))):
                 continue
             if c["tmdb_id"] in pool:
@@ -789,7 +934,10 @@ class Recommender:
                     pool[c["tmdb_id"]]["provider_ids"] = c["provider_ids"]
                 for k in ("poster_path", "backdrop_path"):
                     pool[c["tmdb_id"]][k] = pool[c["tmdb_id"]][k] or c[k]
-            elif (c["vote_count"] or 0) >= min_votes or "watchlist" in c["sources"]:
+                for k in ("picked_actors", "picked_directors", "person_matches"):
+                    if c.get(k) and not pool[c["tmdb_id"]].get(k):
+                        pool[c["tmdb_id"]][k] = c[k]
+            elif (c["vote_count"] or 0) >= min_votes or "watchlist" in c["sources"] or person_pool is not None:
                 pool[c["tmdb_id"]] = c
         today = __import__("datetime").date.today()
         this_year, today_s = today.year, today.isoformat()
@@ -839,11 +987,13 @@ class Recommender:
             self._score(best, um, ctx)
         best = [c for c in best if f.check(c, strict=self.tmdb.available)]
         # hard floor: clearly weak films are never shown (unless only_watchlist) - fewer results beat bad ones
-        best = [c for c in best if (self.effective_rating(c) or 7) >= 6.0
-                or (f.only_watchlist and ("watchlist" in c["sources"] or c["tmdb_id"] in um.watchlist))]
+        rating_floor = 5.2 if f.people_active else 6.0
+        floored = [c for c in best if (self.effective_rating(c) or 7) >= rating_floor
+                   or (f.only_watchlist and ("watchlist" in c["sources"] or c["tmdb_id"] in um.watchlist))]
+        best = floored if (floored or not f.people_active) else best
         if f.min_rating:
             best = [c for c in best if (self.effective_rating(c) or c["vote_average"] or 0) >= f.min_rating]
-        best = self._mood_gate(best, ctx, n)
+        best = self._mood_gate(best, ctx, n, soft=f.people_active)
         if not f.only_watchlist:
             best = self._cap_watchlist(best, n, lambda c: c["tmdb_id"] in um.watchlist or "watchlist" in c["sources"])
         final = self._mmr(best, n)
@@ -968,9 +1118,12 @@ class Recommender:
                 "companies": [c.get("name") for c in d.get("production_companies", [])][:4],
                 "keywords": [k["name"] for k in (d.get("keywords") or {}).get("keywords", [])][:14],
                 "directors": [c["name"] for c in credits.get("crew", []) if c.get("job") == "Director"],
+                "director_list": [{"id": c.get("id"), "name": c["name"], "photo": img(c.get("profile_path"), "w185")}
+                                  for c in credits.get("crew", []) if c.get("job") == "Director"],
                 "writers": list(dict.fromkeys(c["name"] for c in credits.get("crew", [])
                                               if c.get("department") == "Writing"))[:3],
-                "cast": [{"name": c["name"], "character": c.get("character"), "photo": img(c.get("profile_path"), "w185")}
+                "cast": [{"id": c.get("id"), "name": c["name"], "character": c.get("character"),
+                          "photo": img(c.get("profile_path"), "w185")}
                          for c in credits.get("cast", [])[:15]],
                 "trailer": vids[0]["key"] if vids else None,
                 "videos": [{"key": v["key"], "name": v["name"], "type": v["type"], "lang": v.get("iso_639_1")} for v in vids[:6]],
@@ -1083,6 +1236,50 @@ class Recommender:
                         "poster": img(r["poster_path"], "w342") if isinstance(r["poster_path"], str) else None,
                         "tmdb_rating": None if _nan(r["vote_average"]) else float(r["vote_average"])})
         return out[:24]
+
+    async def search_people(self, q, role="any", lang="en-US"):
+        q = (q or "").strip()
+        if len(q) < 2 or not self.tmdb.available:
+            return []
+        raw = await self.tmdb.person_search(q, lang=lang)
+        ql = q.lower()
+        scored = []
+        seen = set()
+        for p in raw or []:
+            pid = p.get("id")
+            name = (p.get("name") or "").strip()
+            if not pid or not name or pid in seen:
+                continue
+            seen.add(pid)
+            dept = p.get("known_for_department") or ""
+            known = []
+            for k in (p.get("known_for") or []):
+                t = (k.get("title") or k.get("name") or "").strip()
+                if t and t not in known:
+                    known.append(t)
+            nl = name.lower()
+            s = math.log1p(max(0.0, float(p.get("popularity") or 0)))
+            if nl == ql:
+                s += 2.6
+            elif nl.startswith(ql) or any(w.startswith(ql) for w in nl.split()):
+                s += 1.4
+            if role == "director" and dept == "Directing":
+                s += 1.8
+            elif role == "actor" and dept == "Acting":
+                s += 1.3
+            if p.get("profile_path"):
+                s += 0.5
+            if known:
+                s += 0.4
+            scored.append((s, {
+                "id": int(pid),
+                "name": name,
+                "department": dept,
+                "photo": img(p.get("profile_path"), "w185"),
+                "known_for": known[:3],
+            }))
+        scored.sort(key=lambda x: -x[0])
+        return [item for _, item in scored[:12]]
 
     # =================================================================== profile page
     def _entry_view(self, f):

@@ -17,24 +17,40 @@
     maxRuntime: store.get("maxRuntime", null),
     onlyNew: false,
     hidden: store.get("hidden", []),
-    filters: Object.assign({ runtime_mode: "any", genres: [], exclude_genres: [], countries: [], year_from: null, year_to: null, min_rating: null, providers: [], only_watchlist: false }, store.get("filters", {})),
+    filters: Object.assign({ runtime_mode: "any", genres: [], exclude_genres: [], countries: [], year_from: null, year_to: null, min_rating: null, providers: [], only_watchlist: false, actors: [], directors: [], people_mode: "any" }, store.get("filters", {})),
     weather: null, city: store.get("city", "İstanbul"), useWeather: store.get("useWeather", true),
     discovery: store.get("discovery", "balanced"), seed: null,
-    filtersOpen: false, partner: store.get("partner", null), providerList: {},
+    filtersOpen: false, moodCat: "all", partner: store.get("partner", null), providerList: {},
     tvProfileId: store.get("tvProfile", null), tvProfile: null, tvResults: null, mode: "movie",
     health: null, profile: null, results: null, loading: false,
   };
   window.APP_LANG = S.lang;
+  if (!Array.isArray(S.filters.actors)) S.filters.actors = [];
+  if (!Array.isArray(S.filters.directors)) S.filters.directors = [];
+  if (!["any", "all"].includes(S.filters.people_mode)) S.filters.people_mode = "any";
   const T = () => I18N[S.lang];
   const $ = (s, el = document) => el.querySelector(s);
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const MOOD_EMOJI = { funny: "😂", happy: "☀️", relaxed: "🛋️", romantic: "💕", sad: "🥲", nostalgic: "📼",
-    thoughtful: "🤔", bored: "🕵️", excited: "⚡", angry: "🔥", scared: "😱", normal: "🎬" };
-  const MOOD_COLOR = { funny: "#f59e0b", happy: "#fbbf24", relaxed: "#34d399", romantic: "#f43f5e", sad: "#60a5fa", nostalgic: "#fb923c",
-    thoughtful: "#a78bfa", bored: "#38bdf8", excited: "#f97316", angry: "#ef4444", scared: "#c084fc", normal: "#94a3b8" };
+  const MOOD_EMOJI = {
+    funny: "😂", dark_comedy: "🖤", happy: "☀️", cozy: "☕", relaxed: "🛋️", romantic: "💕",
+    sad: "🥲", cry: "😭", nostalgic: "📼", inspiring: "🏆", thoughtful: "🤔", mindfuck: "🤯",
+    bored: "🕵️", psych_thriller: "🧠", crime_noir: "🕶️", angry: "🔥", excited: "⚡", survival: "🏔️",
+    scifi_epic: "🚀", fantasy_world: "🧙", true_story: "📜", epic: "⚔️", scared: "😱", normal: "🎬",
+  };
+  const MOOD_COLOR = {
+    funny: "#f59e0b", dark_comedy: "#a855f7", happy: "#fbbf24", cozy: "#eab308", relaxed: "#34d399", romantic: "#f43f5e",
+    sad: "#60a5fa", cry: "#3b82f6", nostalgic: "#fb923c", inspiring: "#facc15", thoughtful: "#a78bfa", mindfuck: "#e879f9",
+    bored: "#38bdf8", psych_thriller: "#818cf8", crime_noir: "#cbd5e1", angry: "#ef4444", excited: "#f97316", survival: "#10b981",
+    scifi_epic: "#06b6d4", fantasy_world: "#c084fc", true_story: "#d97706", epic: "#ef4444", scared: "#9333ea", normal: "#94a3b8",
+  };
+  const MOOD_CAT_KEYS = {
+    feel: ["funny", "happy", "cozy", "relaxed", "romantic", "sad", "cry", "nostalgic", "inspiring", "thoughtful", "angry", "normal"],
+    style: ["dark_comedy", "mindfuck", "bored", "psych_thriller", "crime_noir", "excited", "survival", "scifi_epic", "fantasy_world", "true_story", "epic", "scared"],
+  };
   const MOOD_ALIAS = { stressed: "relaxed", adventurous: "excited" };
   if (MOOD_ALIAS[S.mood]) { S.mood = MOOD_ALIAS[S.mood]; store.set("mood", S.mood); }
-  const LIFT_MOODS = ["sad", "bored", "angry"];
+  if (!I18N[S.lang]?.moods?.[S.mood]) { S.mood = "normal"; store.set("mood", "normal"); }
+  const LIFT_MOODS = ["sad", "cry", "bored", "angry", "psych_thriller"];
   const DEVICE_ICON = { phone: "📱", tablet: "📲", desktop: "💻", tv: "📺" };
   const COMP_ICON = { alone: "🙋", partner: "💑", friends: "👯", family: "👨‍👩‍👧" };
   const ALL_GENRES = ["Action", "Adventure", "Animation", "Comedy", "Crime", "Documentary", "Drama", "Family", "Fantasy", "History",
@@ -247,6 +263,34 @@
     };
   }
 
+  function visibleMoodKeys() {
+    const t = T();
+    const all = Object.keys(t.moods);
+    if (S.moodCat === "feel") return MOOD_CAT_KEYS.feel.filter(k => t.moods[k]);
+    if (S.moodCat === "style") return MOOD_CAT_KEYS.style.filter(k => t.moods[k]);
+    return all;
+  }
+  function moodCardsHTML() {
+    const t = T();
+    return visibleMoodKeys().map(m => `
+        <button class="mood ${S.mood === m ? "on" : ""}" data-mood="${m}" style="--mc:${MOOD_COLOR[m] || "#a78bfa"}">
+          <span class="emo">${MOOD_EMOJI[m]}</span><b>${t.moods[m][0]}</b><small>${t.moods[m][1]}</small></button>`).join("");
+  }
+  function bindMoodCards() {
+    document.querySelectorAll(".mood").forEach(b => b.onclick = () => {
+      S.mood = b.dataset.mood; store.set("mood", S.mood);
+      document.querySelectorAll(".mood").forEach(x => x.classList.toggle("on", x === b));
+      const badge = $("#activeMoodChip");
+      if (badge) badge.innerHTML = `${MOOD_EMOJI[S.mood] || ""} ${esc(T().moods[S.mood]?.[0] || "")}`;
+      $("#strategyBox").style.display = LIFT_MOODS.includes(S.mood) ? "" : "none";
+      if (!LIFT_MOODS.includes(S.mood)) {
+        S.strategy = "match";
+        document.querySelectorAll('[data-seg="strategy"] button').forEach(x => x.classList.toggle("on", x.dataset.v === "match"));
+      }
+      recommend();
+    });
+  }
+
   function renderDiscover(mode = "movie") {
     S.mode = mode; const tv = mode === "tv";
     const t = T(); const n = now(); const dp = daypart(n.hour);
@@ -271,11 +315,13 @@
         ${tv ? tvConnectCard() : connectCard()}
       </section>
 
-      <h2 class="section-title"><span class="num">1</span>${t.mood_title}</h2>
-      <div class="mood-grid">${Object.keys(t.moods).map(m => `
-        <button class="mood ${S.mood === m ? "on" : ""}" data-mood="${m}" style="--mc:${MOOD_COLOR[m] || "#a78bfa"}">
-          <span class="emo">${MOOD_EMOJI[m]}</span><b>${t.moods[m][0]}</b><small>${t.moods[m][1]}</small></button>`).join("")}
-      </div>
+      <h2 class="section-title"><span class="num">1</span>${t.mood_title}
+        <span class="chip accent small" id="activeMoodChip">${MOOD_EMOJI[S.mood] || ""} ${esc(t.moods[S.mood]?.[0] || "")}</span>
+        <span style="flex:1"></span>
+        <div class="mood-tabs" id="moodTabs">${Object.entries(t.mood_cats).map(([k, lbl]) =>
+          `<button type="button" data-mcat="${k}" class="${S.moodCat === k ? "on" : ""}">${lbl}</button>`).join("")}</div>
+      </h2>
+      <div class="mood-grid" id="moodGrid">${moodCardsHTML()}</div>
       <div id="strategyBox" style="margin-bottom:18px;${LIFT_MOODS.includes(S.mood) ? "" : "display:none"}">
         ${seg("strategy", { match: "🎭 " + t.strategy_match, lift: "🌈 " + t.strategy_lift })}
       </div>
@@ -301,18 +347,55 @@
   function activeFilterCount() {
     const f = S.filters;
     return (f.runtime_mode !== "any" ? 1 : 0) + f.genres.length + f.exclude_genres.length + f.countries.length +
-      (f.year_from ? 1 : 0) + (f.year_to ? 1 : 0) + (f.min_rating ? 1 : 0) + (f.providers.length ? 1 : 0) + (f.only_watchlist ? 1 : 0);
+      (f.year_from ? 1 : 0) + (f.year_to ? 1 : 0) + (f.min_rating ? 1 : 0) + (f.providers.length ? 1 : 0) + (f.only_watchlist ? 1 : 0) +
+      (f.actors?.length || 0) + (f.directors?.length || 0);
+  }
+  function personTagHTML(p, role, compact = false) {
+    const isDir = role === "director";
+    const av = p.photo ? `<img src="${esc(p.photo)}" alt="" loading="lazy">` : `<span class="pt-ph">${isDir ? "🎬" : "🎭"}</span>`;
+    return `<span class="ptag ${isDir ? "dir" : ""}" ${compact ? 'style="padding:2px 7px 2px 3px;font-size:12px"' : ""}>${av}<span>${isDir ? "🎬 " : "🎭 "}${esc(p.name)}</span>
+      <button type="button" data-rm-person="${p.id}" data-rm-role="${role}" aria-label="Remove">✕</button></span>`;
   }
   function filterPanel(tv) {
     const t = T(), f = S.filters, n = activeFilterCount();
+    const actors = f.actors || [], directors = f.directors || [];
+    const totalPeople = actors.length + directors.length;
     const lengths = tv ? t.lengths_tv : t.lengths;
     if (tv && !lengths[f.runtime_mode]) f.runtime_mode = "any";
     const years = []; for (let y = new Date().getFullYear(); y >= 1920; y -= (y > 2000 ? 1 : 5)) years.push(y);
     const yearSel = (key, label) => `<select class="pill-select" data-fyear="${key}"><option value="">${label}</option>${years.map(y =>
       `<option ${f[key] == y ? "selected" : ""}>${y}</option>`).join("")}</select>`;
+    const summaryPeople = totalPeople
+      ? [...directors.map(p => personTagHTML(p, "director", true)), ...actors.map(p => personTagHTML(p, "actor", true))].join("")
+      : `<span class="chip small p-quick" data-open-people>🎭🎬 ${t.f_people_hint}</span>`;
     return `<details class="filters glass" ${S.filtersOpen ? "open" : ""} id="filterBox">
-      <summary><span>🎛 ${t.filters}</span>${n ? `<span class="chip accent small">${n} ${t.active_filters}</span>` : ""}
+      <summary><span>🎛 ${t.filters}</span>${n ? `<span class="chip accent small">${n} ${t.active_filters}</span>` : ""}${summaryPeople}
         <span style="flex:1"></span>${n ? `<button class="btn btn-ghost" id="fClear" style="padding:6px 12px">${t.clear}</button>` : ""}</summary>
+      <div class="person-grid">
+        <div class="person-picker" data-picker="actor">
+          <label>🎭 ${t.f_actors}</label>
+          <div class="person-input-wrap">
+            <span class="p-ico">⌕</span>
+            <input class="input" id="actorSearchIn" type="text" placeholder="${esc(t.f_actors_ph)}" autocomplete="off">
+            <div class="person-dd" id="actorDd"></div>
+          </div>
+          <div class="person-tags">${actors.map(p => personTagHTML(p, "actor")).join("")}</div>
+        </div>
+        <div class="person-picker" data-picker="director">
+          <label>🎬 ${tv ? t.f_directors_tv : t.f_directors}</label>
+          <div class="person-input-wrap">
+            <span class="p-ico">⌕</span>
+            <input class="input" id="directorSearchIn" type="text" placeholder="${esc(tv ? t.f_directors_tv_ph : t.f_directors_ph)}" autocomplete="off">
+            <div class="person-dd" id="directorDd"></div>
+          </div>
+          <div class="person-tags">${directors.map(p => personTagHTML(p, "director")).join("")}</div>
+        </div>
+      </div>
+      ${totalPeople >= 2 ? `<div class="people-mode-row"><span>${t.people_mode_label}</span>
+        <div class="seg" data-fseg="people_mode">
+          <button type="button" data-v="any" class="${(f.people_mode || "any") === "any" ? "on" : ""}">${t.people_any}</button>
+          <button type="button" data-v="all" class="${f.people_mode === "all" ? "on" : ""}">🤝 ${t.people_all}</button>
+        </div></div>` : ""}
       <div class="f-grid">
         <div class="f-block"><label>${t.max_runtime}</label><div class="seg" data-fseg="runtime_mode">${Object.entries(lengths).map(([k, v]) =>
           `<button data-v="${k}" class="${f.runtime_mode === k ? "on" : ""}" title="${k === "short" ? (S.lang === "tr" ? "40 dakikadan kısa" : "under 40 minutes") : ""}">${v}</button>`).join("")}</div></div>
@@ -356,9 +439,98 @@
     if (rerender) { const box = $("#filterBox"); S.filtersOpen = true; box.outerHTML = filterPanel(S.mode === "tv"); bindFilters(); }
     recommend();
   }
+  function addPersonFilter(role, person, openDrawer = true) {
+    const key = role === "director" ? "directors" : "actors";
+    const list = S.filters[key] || (S.filters[key] = []);
+    if (!list.some(x => x.id === person.id)) {
+      list.push({ id: +person.id, name: person.name, photo: person.photo || null });
+    }
+    store.set("filters", S.filters); S.results = null; S.tvResults = null;
+    if (openDrawer) S.filtersOpen = true;
+    const box = $("#filterBox");
+    if (box) { box.outerHTML = filterPanel(S.mode === "tv"); bindFilters(); }
+    recommend();
+  }
+  function removePersonFilter(role, id) {
+    const key = role === "director" ? "directors" : "actors";
+    S.filters[key] = (S.filters[key] || []).filter(x => x.id !== +id);
+    store.set("filters", S.filters); S.results = null; S.tvResults = null;
+    const box = $("#filterBox");
+    if (box) { S.filtersOpen = box.open; box.outerHTML = filterPanel(S.mode === "tv"); bindFilters(); }
+    recommend();
+  }
+  function bindPersonAutocomplete(inputEl, ddEl, role) {
+    if (!inputEl || !ddEl) return;
+    let timer = null, seq = 0, items = [], activeIdx = -1;
+    const close = () => { ddEl.classList.remove("open"); ddEl.innerHTML = ""; items = []; activeIdx = -1; };
+    const deptLabel = d => d === "Directing" ? T().dept_directing : d === "Acting" ? T().dept_acting : (d || "");
+    const choose = idx => {
+      const p = items[idx]; if (!p) return;
+      close(); inputEl.value = "";
+      addPersonFilter(role, p, true);
+    };
+    const renderDd = list => {
+      items = list; activeIdx = list.length ? 0 : -1;
+      const chosenIds = new Set((S.filters[role === "director" ? "directors" : "actors"] || []).map(x => x.id));
+      if (!list.length) { ddEl.innerHTML = `<div class="person-dd-msg">${esc(T().person_none)}</div>`; ddEl.classList.add("open"); return; }
+      ddEl.innerHTML = list.map((p, i) => `
+        <button type="button" class="person-opt ${i === 0 ? "active" : ""}" data-pidx="${i}">
+          ${p.photo ? `<img class="p-ava" src="${esc(p.photo)}" alt="" loading="lazy">` : `<span class="p-ava">${esc(initial(p.name))}</span>`}
+          <span class="p-info"><b>${chosenIds.has(p.id) ? "✓ " : ""}${esc(p.name)}</b>
+            ${(p.known_for || []).length ? `<small>${esc(p.known_for.join(" · "))}</small>` : ""}</span>
+          ${deptLabel(p.department) ? `<span class="p-dept">${esc(deptLabel(p.department))}</span>` : ""}
+        </button>`).join("");
+      ddEl.classList.add("open");
+      ddEl.querySelectorAll("[data-pidx]").forEach(btn => {
+        btn.onmousedown = e => { e.preventDefault(); choose(+btn.dataset.pidx); };
+      });
+    };
+    inputEl.oninput = () => {
+      clearTimeout(timer);
+      const q = inputEl.value.trim();
+      if (q.length < 2) { close(); return; }
+      if (S.health && !S.health.tmdb) {
+        ddEl.innerHTML = `<div class="person-dd-msg">⚠ ${esc(T().person_offline)}</div>`;
+        ddEl.classList.add("open");
+        return;
+      }
+      const mySeq = ++seq;
+      ddEl.innerHTML = `<div class="person-dd-msg">${esc(T().person_searching)}</div>`;
+      ddEl.classList.add("open");
+      timer = setTimeout(async () => {
+        try {
+          const res = await api(`/api/person/search?${new URLSearchParams({ q, role, lang: S.lang })}`);
+          if (mySeq !== seq) return;
+          renderDd(res || []);
+        } catch { if (mySeq === seq) close(); }
+      }, 220);
+    };
+    inputEl.onkeydown = e => {
+      if (!ddEl.classList.contains("open") || !items.length) {
+        if (e.key === "Escape") close();
+        return;
+      }
+      if (e.key === "ArrowDown") { e.preventDefault(); activeIdx = (activeIdx + 1) % items.length; }
+      else if (e.key === "ArrowUp") { e.preventDefault(); activeIdx = (activeIdx - 1 + items.length) % items.length; }
+      else if (e.key === "Enter") { e.preventDefault(); choose(activeIdx >= 0 ? activeIdx : 0); return; }
+      else if (e.key === "Escape") { e.preventDefault(); close(); return; }
+      else return;
+      ddEl.querySelectorAll(".person-opt").forEach((el, i) => el.classList.toggle("active", i === activeIdx));
+      ddEl.querySelector(".person-opt.active")?.scrollIntoView({ block: "nearest" });
+    };
+    inputEl.onblur = () => setTimeout(close, 160);
+  }
   function bindFilters() {
     const box = $("#filterBox"); if (!box) return;
     box.addEventListener("toggle", () => { S.filtersOpen = box.open; });
+    const qp = box.querySelector("[data-open-people]");
+    if (qp) qp.onclick = e => {
+      e.preventDefault(); e.stopPropagation();
+      box.open = true; S.filtersOpen = true;
+      setTimeout(() => $("#actorSearchIn")?.focus(), 30);
+    };
+    bindPersonAutocomplete($("#actorSearchIn"), $("#actorDd"), "actor");
+    bindPersonAutocomplete($("#directorSearchIn"), $("#directorDd"), "director");
     box.querySelectorAll("[data-fseg]").forEach(seg => seg.querySelectorAll("button").forEach(b => b.onclick = () => {
       let v = b.dataset.v; if (seg.dataset.fseg === "min_rating") v = v === "null" ? null : +v;
       S.filters[seg.dataset.fseg] = v; saveFilters();
@@ -383,18 +555,18 @@
     });
     bindProviderChips();
     const ow = $("#fOnlyWl"); if (ow) ow.onchange = () => { S.filters.only_watchlist = ow.checked; saveFilters(); };
-    const cl = $("#fClear"); if (cl) cl.onclick = e => { e.preventDefault(); S.filters = { runtime_mode: "any", genres: [], exclude_genres: [], countries: [], year_from: null, year_to: null, min_rating: null, providers: [], only_watchlist: false }; saveFilters(); };
+    const cl = $("#fClear"); if (cl) cl.onclick = e => { e.preventDefault(); e.stopPropagation(); S.filters = { runtime_mode: "any", genres: [], exclude_genres: [], countries: [], year_from: null, year_to: null, min_rating: null, providers: [], only_watchlist: false, actors: [], directors: [], people_mode: "any" }; saveFilters(); };
   }
 
   function bindDiscover() {
     bindFilters();
     bindWeatherChip();
-    document.querySelectorAll(".mood").forEach(b => b.onclick = () => {
-      S.mood = b.dataset.mood; store.set("mood", S.mood);
-      document.querySelectorAll(".mood").forEach(x => x.classList.toggle("on", x === b));
-      $("#strategyBox").style.display = LIFT_MOODS.includes(S.mood) ? "" : "none";
-      if (!LIFT_MOODS.includes(S.mood)) S.strategy = "match";
-      recommend();
+    bindMoodCards();
+    document.querySelectorAll("[data-mcat]").forEach(b => b.onclick = () => {
+      S.moodCat = b.dataset.mcat;
+      document.querySelectorAll("[data-mcat]").forEach(x => x.classList.toggle("on", x === b));
+      const g = $("#moodGrid");
+      if (g) { g.innerHTML = moodCardsHTML(); bindMoodCards(); }
     });
     document.querySelectorAll("[data-seg]").forEach(seg => seg.querySelectorAll("button").forEach(b => b.onclick = () => {
       const key = seg.dataset.seg; let v = b.dataset.v;
@@ -496,7 +668,11 @@
     try {
       const w = S.useWeather && S.weather ? { weather_kind: S.weather.kind, weather_temp: S.weather.temp } : {};
       const recentKey = tv ? "recent_tv" : "recent_movie";
-      const common = { ...S.filters, ...w, discovery: S.discovery, seed: S.seed, round: S._round || 0, disliked: (S.hidden || []).slice(-40),
+      const fActors = S.filters.actors || [], fDirectors = S.filters.directors || [];
+      const personNames = Object.fromEntries([...fActors, ...fDirectors].map(p => [String(p.id), p.name]));
+      const payloadFilters = { ...S.filters, actors: fActors.map(p => p.id), directors: fDirectors.map(p => p.id),
+        people_mode: S.filters.people_mode || "any", person_names: personNames };
+      const common = { ...payloadFilters, ...w, discovery: S.discovery, seed: S.seed, round: S._round || 0, disliked: (S.hidden || []).slice(-40),
         recent: store.get(recentKey, []).slice(-80), mood: S.mood, strategy: S.strategy, device: S.device, companion: S.companion, ...n, n: 19,
         lang: S.lang, region: S.region, exclude: [...S.hidden, ...(extraExclude || [])], only_new: S.onlyNew };
       const res = tv
@@ -557,6 +733,8 @@
       <h2 class="section-title"><span class="num">3</span>${t.results_title}
         <span class="chip accent small">${MOOD_EMOJI[res.context.effective_mood] || ""} ${moodLbl}</span>
         ${res.context.genre_override ? res.context.boost.map(g => `<span class="chip small">🎭 ${esc(gName(g))}</span>`).join("") : ""}
+        ${(S.filters.directors || []).map(p => personTagHTML(p, "director", true)).join("")}
+        ${(S.filters.actors || []).map(p => personTagHTML(p, "actor", true)).join("")}
         ${res.user?.kind && res.user.kind !== "guest" ? `<span class="chip small">${esc(res.user.name || "")}</span>` : ""}
         <span style="flex:1"></span><button class="btn btn-ghost" id="btnReroll">🔄 ${t.reroll}</button></h2>
       <div class="featured">
@@ -643,8 +821,13 @@
       <b>${d.user?.rating ? "★ " + d.user.rating : "↗"}</b><span>${d.user?.rating ? T().your_rating : T().lb_avg}</span></a>`);
     if (d.movielens) scores.push(`<div class="score"><small>MovieLens</small><b>${d.movielens.avg}</b><span>${d.movielens.count} ${t.votes}</span></div>`);
     const tv = d.media === "tv";
+    const dirHtml = (d.director_list || []).length
+      ? d.director_list.map(p => p.id
+          ? `<button type="button" class="dir-chip" data-pick-person="${p.id}" data-pick-role="director" data-pick-name="${esc(p.name)}" data-pick-photo="${esc(p.photo || "")}" data-pick-media="${tv ? "tv" : "movie"}" title="${esc(t.pick_director_tip)}">🎬 ${esc(p.name)}</button>`
+          : esc(p.name)).join(" ")
+      : esc((d.directors || []).join(", "));
     const facts = [
-      [tv ? t.creators : t.director, (d.directors || []).join(", ")],
+      [tv ? t.creators : t.director, dirHtml, true],
       ...(tv ? [[t.season_list, d.seasons ? `${d.seasons} ${t.season_word} · ${d.episodes || "?"} ${t.episodes}` : null], [t.status, d.status],
         [t.network, (d.networks || []).map(n => n.name).join(", ")],
         [t.next_ep, d.next_episode ? `S${d.next_episode.season}E${d.next_episode.episode} · ${d.next_episode.date || ""}` : null]] : []), [t.writers, (d.writers || []).join(", ")],
@@ -678,13 +861,13 @@
           ${tv && (d.season_list || []).length ? `<h3>${t.season_list}</h3><div class="row-scroll" style="grid-auto-columns:110px">${d.season_list.map(s => `<div style="text-align:center">
             ${s.poster ? `<img src="${s.poster}" alt="" loading="lazy" style="width:110px;aspect-ratio:2/3;object-fit:cover;border-radius:10px;background:var(--card2)">` : `<div class="skeleton" style="aspect-ratio:2/3"></div>`}
             <div style="font-size:12px;font-weight:700;margin-top:6px">${esc(s.name)}</div><div style="font-size:11px;color:var(--muted)">${s.episodes || ""} ${t.episodes} · ${s.year || ""}</div></div>`).join("")}</div>` : ""}
-          ${(d.cast || []).length ? `<h3>${t.cast}</h3><div class="cast">${d.cast.map(c => `<div class="p">
+          ${(d.cast || []).length ? `<h3>${t.cast}</h3><div class="cast">${d.cast.map(c => `<div class="p ${c.id ? "clickable" : ""}" ${c.id ? `data-pick-person="${c.id}" data-pick-role="actor" data-pick-name="${esc(c.name)}" data-pick-photo="${esc(c.photo || "")}" data-pick-media="${tv ? "tv" : "movie"}" title="${esc(t.pick_actor_tip)}"` : ""}>
             ${c.photo ? `<img src="${c.photo}" alt="" loading="lazy">` : `<div class="ph">👤</div>`}<b>${esc(c.name)}</b><span>${esc(c.character || "")}</span></div>`).join("")}</div>` : ""}
         </div>
         <div>
           ${tv || S.profileId ? logBlock(d) : ""}
           <h3>${t.where_to_watch} · ${S.region}</h3>${providerBlock(d.providers)}
-          ${facts.length ? `<h3>${t.info}</h3><dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("")}</dl>` : ""}
+          ${facts.length ? `<h3>${t.info}</h3><dl class="facts">${facts.map(([k, v, raw]) => `<dt>${k}</dt><dd>${raw ? v : esc(v)}</dd>`).join("")}</dl>` : ""}
           ${(d.keywords || []).length ? `<h3>${t.keywords}</h3><div class="reasons">${d.keywords.map(k => `<span class="chip small">${esc(k)}</span>`).join("")}</div>` : ""}
           <h3>${t.open_on}</h3><div class="links">
             ${d.letterboxd_url ? `<a class="btn btn-ghost" href="${d.letterboxd_url}" target="_blank" rel="noopener">Letterboxd ↗</a>` : ""}
@@ -904,6 +1087,33 @@
 
   // ------------------------------------------------------------------ global events
   document.addEventListener("click", e => {
+    const rmP = e.target.closest("[data-rm-person]");
+    if (rmP) {
+      e.preventDefault(); e.stopPropagation();
+      removePersonFilter(rmP.dataset.rmRole, +rmP.dataset.rmPerson);
+      return;
+    }
+    const pickP = e.target.closest("[data-pick-person]");
+    if (pickP) {
+      e.preventDefault(); e.stopPropagation();
+      const role = pickP.dataset.pickRole;
+      const person = { id: +pickP.dataset.pickPerson, name: pickP.dataset.pickName, photo: pickP.dataset.pickPhoto || null };
+      const targetHash = pickP.dataset.pickMedia === "tv" ? "#/series" : "#/";
+      const key = role === "director" ? "directors" : "actors";
+      S.filters[key] = (S.filters[key] || []).some(x => x.id === person.id)
+        ? S.filters[key]
+        : [...(S.filters[key] || []), person];
+      store.set("filters", S.filters); S.results = null; S.tvResults = null; S.filtersOpen = true;
+      closeModal(true);
+      if ((location.hash.split("?")[0] || "#/") !== targetHash) {
+        location.hash = targetHash;
+      } else {
+        history.replaceState(null, "", targetHash);
+        renderDiscover(pickP.dataset.pickMedia === "tv" ? "tv" : "movie");
+      }
+      toast(`${role === "director" ? "🎬" : "🎭"} ${T().picked_toast(person.name)}`);
+      return;
+    }
     const seen = e.target.closest("[data-seen]");
     if (seen) {
       e.stopPropagation();

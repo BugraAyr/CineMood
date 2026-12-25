@@ -47,33 +47,57 @@ def normalize_genres(genres):
 # 1) Mood rules
 # ---------------------------------------------------------------------------
 MOODS = {
-    #  key          core genres (must hit one)                                  extra genres                     avoid                                          lift-to
-    "funny":       (["Comedy"],                                                 ["Animation", "Family"],          ["Horror", "War", "Thriller"], None),
-    "happy":       (["Family", "Music", "Comedy"],                              ["Animation", "Romance", "Adventure"], ["Horror", "War", "Thriller"], None),
-    "relaxed":     (["Comedy", "Documentary", "Animation"],                     ["Romance", "Family", "Fantasy"], ["Horror", "War", "Thriller", "Crime", "Action"], None),
-    "romantic":    (["Romance"],                                                ["Comedy", "Drama"],              ["Horror", "War", "Documentary", "Thriller", "Action", "Crime"], None),
-    "sad":         (["Drama", "Romance"],                                       ["Music", "War", "History"],      ["Horror", "Action", "Thriller", "Science Fiction", "Fantasy", "Comedy", "Animation"], "happy"),
-    "nostalgic":   (["Family", "Animation", "Adventure", "Comedy"],             ["Music", "Fantasy"],             ["Horror"], None),
-    "thoughtful":  (["Drama", "Science Fiction", "Mystery", "Documentary"],     ["History"],                      [], None),
-    "bored":       (["Mystery"],                                                ["Thriller", "Science Fiction", "Crime"], ["Documentary", "Family", "Animation", "Music"], "excited"),
-    "excited":     (["Action", "Adventure", "Thriller", "Science Fiction"],     ["Fantasy", "Western"],           ["Documentary"], None),
-    "angry":       (["Action", "Crime", "Thriller"],                            [],                               ["Romance"], "relaxed"),
-    "scared":      (["Horror"],                                                 ["Thriller", "Mystery"],          ["Family", "Animation", "Documentary", "Comedy", "Action", "Adventure"], None),
-    "normal":      ([], [], [], None),
+    #  key               core genres (must hit one)                              extra genres                           avoid                                                              lift-to
+    "funny":            (["Comedy"],                                             ["Animation", "Family"],               ["Horror", "War", "Thriller"],                                     None),
+    "dark_comedy":      (["Comedy", "Crime"],                                    ["Drama", "Thriller"],                 ["Family", "Animation", "Documentary", "Romance", "Music"],        None),
+    "happy":            (["Family", "Music", "Comedy"],                          ["Animation", "Romance", "Adventure"], ["Horror", "War", "Thriller"],                                     None),
+    "cozy":             (["Drama", "Comedy", "Romance"],                         ["Family", "Animation", "Music"],      ["Horror", "Thriller", "War", "Crime", "Action", "Science Fiction"], None),
+    "relaxed":          (["Comedy", "Documentary", "Animation"],                 ["Romance", "Family", "Fantasy"],      ["Horror", "War", "Thriller", "Crime", "Action"],                  None),
+    "romantic":         (["Romance"],                                            ["Comedy", "Drama"],                   ["Horror", "War", "Documentary", "Thriller", "Action", "Crime"],   None),
+    "sad":              (["Drama", "Romance"],                                   ["Music", "War", "History"],           ["Horror", "Action", "Thriller", "Science Fiction", "Fantasy", "Comedy", "Animation"], "happy"),
+    "cry":              (["Drama", "Romance"],                                   ["Family", "Animation", "War", "History"], ["Horror", "Action", "Thriller", "Science Fiction", "Crime"],  "happy"),
+    "nostalgic":        (["Family", "Animation", "Adventure", "Comedy"],         ["Music", "Fantasy"],                  ["Horror"],                                                        None),
+    "inspiring":        (["Drama", "History"],                                   ["Music", "Documentary", "Family"],    ["Horror", "Thriller", "Crime", "Science Fiction", "Fantasy"],     None),
+    "thoughtful":       (["Drama", "Science Fiction", "Mystery", "Documentary"], ["History"],                           [],                                                                None),
+    "mindfuck":         (["Science Fiction", "Mystery", "Thriller"],             ["Drama", "Fantasy"],                  ["Family", "Documentary", "Music", "Romance", "Western", "War", "History"], None),
+    "bored":            (["Mystery"],                                            ["Thriller", "Science Fiction", "Crime"], ["Documentary", "Family", "Animation", "Music"],                "excited"),
+    "psych_thriller":   (["Thriller", "Mystery"],                                ["Drama", "Horror", "Crime"],          ["Comedy", "Family", "Animation", "Romance", "Music", "Adventure", "Western", "Documentary"], "relaxed"),
+    "crime_noir":       (["Crime"],                                              ["Thriller", "Drama", "Mystery"],      ["Family", "Animation", "Fantasy", "Horror", "Romance", "Music", "Science Fiction"], None),
+    "angry":            (["Action", "Crime", "Thriller"],                        [],                                    ["Romance"],                                                       "relaxed"),
+    "excited":          (["Action", "Adventure", "Thriller", "Science Fiction"], ["Fantasy", "Western"],                ["Documentary"],                                                   None),
+    "survival":         (["Adventure", "Thriller", "Action", "Drama"],           ["Science Fiction", "Horror"],         ["Comedy", "Romance", "Music", "Family", "Animation"],             None),
+    "scifi_epic":       (["Science Fiction"],                                    ["Adventure", "Drama", "Thriller", "Mystery"], ["Romance", "Western", "War", "History", "Music", "Documentary", "Crime", "Horror"], None),
+    "fantasy_world":    (["Fantasy"],                                            ["Adventure", "Animation", "Family"],  ["Documentary", "Crime", "War", "History", "Western", "Thriller"], None),
+    "true_story":       (["History", "Drama", "Documentary"],                    ["War", "Crime"],                      ["Science Fiction", "Fantasy", "Horror", "Animation"],             None),
+    "epic":             (["War", "History", "Adventure"],                        ["Action", "Drama"],                   ["Comedy", "Romance", "Horror", "Family", "Music", "Documentary"], None),
+    "scared":           (["Horror"],                                             ["Thriller", "Mystery"],               ["Family", "Animation", "Documentary", "Comedy", "Action", "Adventure"], None),
+    "normal":           ([], [], [], None),
 }
 MOOD_ALIASES = {"stressed": "relaxed", "adventurous": "excited"}
 # a film whose *primary* (first-listed) genre is one of these feels wrong for the mood even if a core genre appears later
 BAD_PRIMARY = {
     "funny": {"Drama", "Thriller", "Crime", "Horror", "War", "History", "Documentary", "Mystery"},
+    "dark_comedy": {"Family", "Animation", "Romance", "Documentary", "Music", "Horror", "War", "Science Fiction", "Fantasy"},
     "happy": {"Drama", "Thriller", "Crime", "Horror", "War", "History", "Mystery"},
+    "cozy": {"Horror", "Thriller", "Crime", "Action", "War", "Science Fiction", "Mystery", "Western"},
     "relaxed": {"Drama", "Thriller", "Crime", "Horror", "War", "History", "Mystery"},
     "stressed": {"Drama", "Thriller", "Crime", "Horror", "War", "History", "Mystery"},
     "romantic": {"Thriller", "Horror", "Action", "Crime", "War", "Science Fiction"},
     "scared": {"Comedy", "Family", "Animation", "Romance", "Music", "Action", "Adventure", "Crime", "Drama"},
     "thoughtful": {"Action", "Crime", "Horror"},
+    "mindfuck": {"Comedy", "Romance", "Family", "Documentary", "Music", "War", "History", "Western", "Animation"},
     "sad": {"Crime", "Thriller", "Mystery", "Action", "Horror", "Science Fiction", "Comedy", "Adventure"},
+    "cry": {"Crime", "Thriller", "Mystery", "Action", "Horror", "Science Fiction", "Comedy", "Adventure", "Western"},
+    "inspiring": {"Horror", "Thriller", "Crime", "Science Fiction", "Fantasy", "Mystery", "Action", "Western"},
+    "psych_thriller": {"Comedy", "Family", "Animation", "Romance", "Music", "Adventure", "Action", "Documentary", "Fantasy", "Western"},
+    "crime_noir": {"Family", "Animation", "Romance", "Fantasy", "Horror", "Science Fiction", "Music", "Documentary", "Adventure"},
     "excited": {"Drama", "Romance", "Documentary", "Music"},
     "adventurous": {"Drama", "Romance", "Documentary"},
+    "survival": {"Comedy", "Romance", "Music", "Family", "Animation", "Documentary"},
+    "scifi_epic": {"Comedy", "Romance", "Family", "Horror", "Crime", "War", "History", "Music", "Documentary", "Western"},
+    "fantasy_world": {"Horror", "Crime", "Thriller", "Documentary", "War", "History", "Science Fiction", "Western"},
+    "true_story": {"Science Fiction", "Fantasy", "Horror", "Animation", "Comedy", "Action", "Adventure", "Romance"},
+    "epic": {"Comedy", "Romance", "Horror", "Family", "Animation", "Music", "Documentary", "Crime", "Mystery"},
     "angry": {"Romance", "Family", "Animation", "Music", "Comedy", "Drama"},
     "bored": {"Drama", "Comedy", "Romance", "Animation", "Family", "Documentary", "Music", "War", "History"},
 }
@@ -82,17 +106,29 @@ BAD_PRIMARY = {
 # a film/show carrying one of these keywords really delivers the mood and is ranked up + explained.
 MOOD_KEYWORDS = {
     "sad": {"tearjerker": 156924, "grief": 9872, "terminal illness": 6564, "cancer": 10163, "death of a child": 6712, "death of father": 10201, "death of mother": 157213, "sadness": 1647, "melancholy": 4232, "heartbreak": 34265, "dying": 41589, "loss of child": 1452, "alzheimer's disease": 158101, "holocaust": 1739, "broken heart": 192394, "loss of loved one": 18211, "tragedy": 10614, "leukemia": 8097, "mourning": 159103, "death of wife": 208397, "death of husband": 175421, "death of son": 159138, "death of daughter": 164881, "euthanasia": 206662, "tragic love": 10703, "bittersweet": 224279, "bereavement": 9928, "dementia": 2689, "concentration camp": 1631, "aids": 740, "hiv": 9766, "widower": 33476, "lost love": 160269, "self sacrifice": 1430, "farewell": 455, "regret": 802, "loneliness": 9957, "depression": 894, "unrequited love": 10048},
+    "cry": {"tearjerker": 156924, "grief": 9872, "terminal illness": 6564, "cancer": 10163, "death of a child": 6712, "loss of child": 1452, "tragedy": 10614, "dying and death": 3737, "crying": 12544, "self sacrifice": 1430, "sacrifice": 2858, "loss of loved one": 18211, "alzheimer's disease": 158101, "dementia": 2689, "leukemia": 8097, "mourning": 159103, "bereavement": 9928, "heartbreak": 34265, "orphan": 13014, "funeral": 3739, "holocaust": 1739, "tragic love": 10703, "euthanasia": 206662, "death of father": 10201, "death of mother": 157213, "death of wife": 208397, "death of husband": 175421},
     "funny": {"slapstick": 9253, "parody": 9755, "spoof": 11931, "satire": 8201, "black comedy": 236998, "screwball comedy": 155457, "mockumentary": 11800, "stand-up comedy": 9716, "buddy comedy": 167541, "farce": 10280, "dark comedy": 10123},
+    "dark_comedy": {"dark comedy": 10123, "black comedy": 236998, "satire": 8201, "absurdism": 214655, "absurdist": 210710, "absurd humor": 226818, "cynical": 33424, "dysfunctional family": 10041, "social commentary": 11479, "con artist": 10453, "eccentric": 10483, "farce": 10280},
     "happy": {"underdog": 240, "celebration": 33648, "wedding": 13027, "musical": 4344, "dancing": 246, "singing": 12990, "optimism": 895, "coming of age": 10683, "road trip": 7312, "talking animal": 11477},
+    "cozy": {"coming of age": 10683, "slice of life": 9914, "small town": 1415, "road trip": 7312, "friendship": 6054, "summer": 13088, "cooking": 1918, "chef": 18293, "food": 10637, "bookshop": 817, "writer": 13028, "cafe": 14766, "paris": 90, "countryside": 548, "heartwarming": 228422, "family relationships": 10235},
     "romantic": {"love at first sight": 699, "first love": 157303, "love triangle": 128, "romantic comedy": 9799, "lovers": 4663, "falling in love": 13072, "soulmates": 815, "forbidden love": 3691, "wedding": 13027, "new love": 1605, "love letter": 3452, "marriage proposal": 1459, "star crossed lovers": 165086},
     "excited": {"chase": 3713, "car chase": 15483, "shootout": 10950, "heist": 10051, "explosion": 14601, "martial arts": 779, "race against time": 4776, "bomb": 258, "escape": 10685, "hostage": 1562, "assassin": 782, "spy": 470, "bank robbery": 15363, "rescue": 10084, "superhero": 9715, "mission": 10364, "one man army": 13116, "showdown": 797, "treasure hunt": 6956, "quest": 207372, "expedition": 1963, "exploration": 4759, "survival": 10349},
     "scared": {"haunted house": 3358, "ghost": 162846, "demon": 15001, "possession": 9712, "supernatural": 6152, "slasher": 12339, "serial killer": 10714, "monster": 1299, "zombie": 12377, "vampire": 3133, "exorcism": 2626, "witch": 616, "paranormal": 9853, "creature": 13031, "found footage": 163053, "haunting": 10224, "evil spirit": 10114, "cult": 6158, "psychological thriller": 12565, "home invasion": 14903, "survival horror": 50009},
     "relaxed": {"small town": 1415, "nature": 18330, "countryside": 548, "cooking": 1918, "vacation": 6876, "beach": 966, "summer": 13088, "village": 5331, "road trip": 7312, "slice of life": 9914},
     "thoughtful": {"philosophy": 490, "existentialism": 181324, "identity": 1284, "memory": 10937, "artificial intelligence": 310, "time travel": 4379, "dystopia": 4565, "moral dilemma": 198423, "consciousness": 161219, "society": 3679, "alienation": 7368, "religion": 11001, "human nature": 206706, "utopia": 3469, "social commentary": 11479, "surrealism": 9887, "nonlinear timeline": 157171},
+    "mindfuck": {"time loop": 10854, "time travel": 4379, "dream": 1566, "subconsciousness": 2117, "alternate reality": 156282, "hallucination": 3298, "amnesia": 1453, "split personality": 156761, "multiple personality": 169411, "mind control": 9678, "virtual reality": 4563, "simulation": 2423, "paradox": 14779, "plot twist": 11422, "surprise ending": 11541, "nonlinear timeline": 157171, "unreliable narrator": 174089, "memory loss": 11469, "deja vu": 563, "surrealism": 9887, "consciousness": 161219},
     "nostalgic": {"1980s": 208289, "1970s": 1228, "1960s": 208992, "1950s": 208611, "childhood": 157955, "nostalgia": 5609, "coming of age": 10683, "summer camp": 5767, "high school": 6270, "teenager": 13130, "childhood friends": 160246, "growing up": 9825, "adolescence": 704, "first love": 157303, "small town": 1415},
+    "inspiring": {"underdog": 240, "sport": 6075, "boxing": 209476, "coach": 8338, "inspiring": 191446, "triumph": 229656, "ambition": 3734, "musician": 4048, "pianist": 14743, "genius": 6257, "american dream": 2355, "basketball": 6496, "biography": 5565, "based on true story": 9672, "optimism": 895},
     "stressed": {"talking animal": 11477, "holiday": 65, "christmas": 207317, "vacation": 6876, "beach": 966, "musical": 4344, "fairy tale": 3205},
     "bored": {"plot twist": 11422, "whodunit": 12570, "puzzle": 9228, "nonlinear timeline": 157171, "conspiracy": 10410, "detective": 703, "investigation": 5340, "time loop": 10854, "surprise ending": 11541, "murder mystery": 207046, "psychological thriller": 12565, "amnesia": 1453},
+    "psych_thriller": {"psychological thriller": 12565, "obsession": 1523, "paranoia": 2340, "stalker": 6844, "manipulation": 2887, "cult": 6158, "serial killer": 10714, "psychopath": 6259, "sociopath": 9740, "claustrophobia": 2147, "isolation": 1533, "insanity": 6255, "madness": 41410, "interrogation": 15271, "suspense": 9937},
+    "crime_noir": {"heist": 10051, "bank robbery": 15363, "mafia": 10391, "gangster": 13142, "organized crime": 10291, "hitman": 2708, "drug cartel": 10175, "drug traffic": 2149, "noir": 9807, "neo-noir": 207268, "film noir": 195402, "corruption": 417, "dirty cop": 11719, "con artist": 10453, "robbery": 642, "yakuza": 1794, "mobster": 11578, "undercover": 1568},
     "angry": {"revenge": 9748, "vengeance": 232766, "vigilante": 7002, "retribution": 162388, "rage": 14837, "betrayal": 10085, "one man army": 13116, "assassin": 782, "hitman": 2708, "kidnapping": 1930, "manhunt": 226499, "hostage": 1562},
+    "survival": {"survival": 10349, "stranded": 9743, "island": 2041, "wilderness": 3593, "airplane crash": 12617, "shipwreck": 2580, "disaster": 10617, "earthquake": 3521, "tsunami": 6941, "pandemic": 188973, "virus": 188957, "prison escape": 156786, "escape": 10685, "mountain": 1262, "climbing": 8624, "arctic": 8721, "post-apocalyptic": 4458, "shark": 15097},
+    "scifi_epic": {"space": 9882, "spacecraft": 1612, "space travel": 3801, "outer space": 12405, "spaceship": 9831, "alien": 9951, "extraterrestrial": 9739, "cyberpunk": 12190, "artificial intelligence": 310, "dystopia": 4565, "post-apocalyptic": 4458, "robot": 14544, "android": 803, "cyborg": 679, "future": 2964, "mars": 839, "planet": 13194, "time travel": 4379},
+    "fantasy_world": {"magic": 2343, "wizard": 177912, "witch": 616, "dragon": 12554, "mythology": 2035, "fairy tale": 3205, "sword and sorcery": 234213, "elf": 231403, "kingdom": 4152, "fantasy world": 170362, "curse": 10541, "prophecy": 530, "medieval": 161257, "sorcery": 5147, "dark fantasy": 177895},
+    "true_story": {"biography": 5565, "based on true story": 9672, "autobiographical": 185018, "historical": 15126, "journalism": 917, "true crime": 33722, "courtroom": 33519, "trial": 11038, "scandal": 3692, "whistleblower": 209799, "civil rights": 163116, "holocaust": 1739, "world war ii": 1956, "cold war": 2106},
+    "epic": {"war": 6091, "battle": 14643, "battlefield": 10141, "soldier": 13065, "army": 6092, "military": 162365, "epic": 6917, "gladiator": 1394, "samurai": 1462, "knight": 10466, "empire": 11195, "revolution": 2020, "ancient rome": 5049, "vietnam war": 2957, "world war ii": 1956, "world war i": 2504, "siege": 4063, "warrior": 192913},
     "adventurous": {"treasure": 1454, "treasure hunt": 6956, "quest": 207372, "expedition": 1963, "jungle": 10787, "island": 2041, "exploration": 4759, "map": 1969, "pirate": 12988, "journey": 189092, "sword and sorcery": 234213, "desert": 18034, "survival": 10349, "sea": 658, "kingdom": 4152, "dragon": 12554, "magic": 2343},
 }
 
@@ -149,8 +185,11 @@ def mood_keyword_ids(mood):
 
 
 # genres that weaken (but don't rule out) a mood match, e.g. a crime drama is rarely a "sad" film
-SOFT_AVOID = {"sad": {"Crime", "Mystery"}, "romantic": {"Mystery"}, "funny": {"Crime"}, "happy": {"Crime", "Action"},
-              "relaxed": {"Action"}, "thoughtful": {"Action", "Crime"},
+SOFT_AVOID = {"sad": {"Crime", "Mystery"}, "cry": {"Crime", "Mystery", "Comedy", "Fantasy"},
+              "romantic": {"Mystery"}, "funny": {"Crime"}, "happy": {"Crime", "Action"},
+              "cozy": {"Mystery", "Fantasy"}, "relaxed": {"Action"}, "thoughtful": {"Action", "Crime"},
+              "mindfuck": {"Comedy", "Family"}, "psych_thriller": {"Action", "Adventure", "Fantasy"},
+              "crime_noir": {"Comedy", "Adventure"}, "scifi_epic": {"Comedy", "Family"},
               "bored": {"Action", "Adventure"}, "angry": {"Adventure", "Fantasy", "Family", "Animation"}}
 POS_WEIGHT = (1.0, 0.75, 0.55, 0.45, 0.4)
 
@@ -165,7 +204,12 @@ def mood_fit(ctx, genres):
 
 
 # survey column moods -> our moods
-SURVEY_MOOD_MAP = {"funny": "happy", "happy": "happy", "sad": "sad", "angry": "angry", "normal": "normal"}
+SURVEY_MOOD_MAP = {
+    "funny": "happy", "happy": "happy", "cozy": "happy", "inspiring": "happy",
+    "sad": "sad", "cry": "sad",
+    "angry": "angry", "crime_noir": "angry",
+    "normal": "normal",
+}
 
 
 def resolve_mood(mood, strategy="match"):
@@ -387,8 +431,12 @@ class ContextScorer:
                     and not ctx.get("genre_override")):
                 m *= 0.8
             # concert films / music docs are not a mood match for story moods
-            if g and g <= {"Music", "Documentary"} and ctx["effective_mood"] not in ("happy", "nostalgic", "thoughtful", "relaxed"):
+            if g and g <= {"Music", "Documentary"} and ctx["effective_mood"] not in ("happy", "nostalgic", "thoughtful", "relaxed", "inspiring", "true_story"):
                 m *= 0.5
+            if ctx["effective_mood"] == "dark_comedy" and "Comedy" in g and (g & {"Crime", "Thriller", "Drama"}):
+                m *= 1.18
+            if ctx["effective_mood"] == "epic" and runtime and runtime >= 130:
+                m *= 1.12
         if ctx.get("genre_override") and g & set(ctx.get("mood_core") or []):
             m *= 1.6      # e.g. Drama filter + "funny" mood -> comedy-dramas first
             reasons.append(("mood", sorted(g & set(ctx["mood_core"]))[:2]))
