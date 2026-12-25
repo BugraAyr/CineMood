@@ -36,8 +36,18 @@ class TMDB:
     async def start(self):
         self.client = httpx.AsyncClient(timeout=config.HTTP_TIMEOUT, headers={"User-Agent": config.USER_AGENT})
         if self.api_key:
-            data = await self.get("/configuration", ttl=24 * 3600)
-            self.available = data is not None
+            try:
+                r = await self.client.get(BASE + "/configuration", params={"api_key": self.api_key})
+                if r.status_code == 200:
+                    data = r.json()
+                    self._mem[self._key("/configuration", {})] = data
+                    self.available = True
+                else:
+                    self.available = False
+            except (httpx.HTTPError, ValueError):
+                self.available = False
+        else:
+            self.available = False
         return self.available
 
     async def set_key(self, api_key: str) -> bool:

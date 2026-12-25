@@ -498,7 +498,8 @@ async def tv_recommend(req: TVRecommendRequest):
         profile_id=req.profile_id, mood=req.mood, strategy=req.strategy, device=req.device, companion=req.companion,
         hour=req.hour, weekday=req.weekday, month=req.month, n=req.n, lang=lang_code(req.lang),
         region=req.region.upper(), exclude=req.exclude, filters=req.filters(),
-        weather=req.weather(), discovery=req.discovery, seed=req.seed, round_=req.round, recent=req.recent)
+        weather=req.weather(), discovery=req.discovery, seed=req.seed, round_=req.round,
+        disliked=req.disliked, recent=req.recent)
 
 
 @app.get("/api/tv/{tv_id}")

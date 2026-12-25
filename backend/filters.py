@@ -65,6 +65,9 @@ class Filters:
             p["with_watch_monetization_types"] = "flatrate|free|ads"
         if self.countries:
             p["with_origin_country"] = "|".join(self.countries)
+            allowed_langs = self.langs()
+            if allowed_langs and all(c in COUNTRY_LANGS for c in self.countries):
+                p["with_original_language"] = "|".join(sorted(allowed_langs))
         date_key = "first_air_date" if tv else "primary_release_date"
         if self.year_from:
             p[f"{date_key}.gte"] = f"{self.year_from}-01-01"
@@ -103,12 +106,18 @@ class Filters:
             return False
         if self.countries:
             cs = c.get("countries")
+            allowed_langs = self.langs()
+            lang = c.get("lang")
             if cs:
                 if not set(cs) & set(self.countries):
                     return False
+                # exclude foreign-language co-financing (e.g. Hollywood 'en' films co-financed in JP/FR)
+                # unless produced solely by the selected country/countries (e.g. French 'Léon' in English)
+                if lang and allowed_langs and lang not in allowed_langs and not (set(cs) <= set(self.countries)):
+                    return False
             elif strict:
                 return False
-            elif c.get("lang") and c["lang"] not in self.langs():
+            elif lang and allowed_langs and lang not in allowed_langs:
                 return False
         if self.providers:
             pv = c.get("provider_ids")

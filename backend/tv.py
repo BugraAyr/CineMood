@@ -224,7 +224,8 @@ class TVRecommender:
             return um
         um["kind"], um["name"] = "tv", p.get("display_name")
         rated = [s["rating"] for s in p["shows"].values() if s.get("rating")]
-        mean = float(np.mean(rated)) if rated else 3.5
+        mean = float(np.clip((sum(rated) + 8 * 3.0) / (len(rated) + 8), 2.5, 3.6)) if rated else 3.0
+        std = max(float(np.std(rated)) if len(rated) > 4 else 0.75, 0.5)
         vecs, ws = [], []
         for s in p["shows"].values():
             um["watched"].add(int(s["tmdb_id"]))
@@ -232,7 +233,6 @@ class TVRecommender:
             if not m:
                 continue
             r = s.get("rating")
-            std = max(float(np.std(rated)) if len(rated) > 2 else 0.75, 0.5)
             w = float(np.clip((r - mean) / std, -1.5, 1.5)) if r else (0.6 if s.get("liked") else 0.15)
             if r and s.get("liked"):
                 w += 0.3
@@ -371,7 +371,7 @@ class TVRecommender:
 
     async def recommend(self, profile_id=None, mood="normal", strategy="match", device="tv", companion="alone",
                         hour=20, weekday=6, month=1, n=20, lang="en-US", region="TR", exclude=(), filters: Filters = None,
-                        weather=None, discovery="balanced", seed=None, round_=0, recent=()):
+                        weather=None, discovery="balanced", seed=None, round_=0, disliked=(), recent=()):
         f = filters or Filters()
         f.region = region
         if not self.tmdb.available:
@@ -510,7 +510,8 @@ class TVRecommender:
         today_s = __import__("datetime").date.today().isoformat()
         cands = [c for c in pool.values() if f.check(c, tv=True) and not (c.get("first_air") and c["first_air"] > today_s)]
         if not cands:
-            return {"items": [], "context": ctx}
+            return {"items": [], "context": {k: v for k, v in ctx.items() if k not in ("dislike", "recent", "recent_idx")}}
+        ctx["dislike"] = await self._dislike_vector(disliked)
         self._score(cands, um, ctx)
         best = sorted(cands, key=lambda c: -c["score"])[:(120 if (f.providers or f.countries) else 70)]
         lights = await asyncio.gather(*(self.tmdb.tv_light(c["tmdb_id"]) for c in best))
@@ -532,7 +533,7 @@ class TVRecommender:
         floored = [c for c in best if (self._eff(c) or 7) >= tv_floor or (f.only_watchlist and "watchlist" in c["sources"])]
         best = floored if (floored or not f.people_active) else best
         if not best:
-            return {"items": [], "context": ctx}
+            return {"items": [], "context": {k: v for k, v in ctx.items() if k not in ("dislike", "recent", "recent_idx")}}
         self._score(best, um, ctx)
         from .recommender import Recommender
         best = Recommender._mood_gate(best, ctx, n, soft=f.people_active)
@@ -552,8 +553,23 @@ class TVRecommender:
             if eff is not None:
                 m = min(m, 72 if eff < 6.0 else 80 if eff < 6.5 else 88 if eff < 7.0 else 99)
             it["match"] = int(round(m))
-        return {"items": items, "context": ctx,
+        ctx_clean = {k: v for k, v in ctx.items() if k not in ("dislike", "recent", "recent_idx")}
+        return {"items": items, "context": ctx_clean,
                 "user": {"kind": um["kind"], "name": um["name"], "shows": len(um["watched"])}}
+
+    async def _dislike_vector(self, disliked):
+        ids = [int(x) for x in list(disliked or [])[-40:]]
+        if not ids or not self.tmdb.available:
+            return None
+        vecs = []
+        for d in await asyncio.gather(*(self.tmdb.tv_light(t) for t in ids)):
+            if d:
+                vecs.append(self.e.vectorize(movie_genres([g["name"] for g in d.get("genres", [])]), d.get("overview")))
+        if not vecs:
+            return None
+        t = sparse.csr_matrix(np.asarray(sparse.vstack(vecs).mean(axis=0)))
+        nrm = sparse.linalg.norm(t)
+        return t / nrm if nrm > 0 else None
 
     def _eff(self, c, card=None):
         im = (card or {}).get("imdb") or (self.imdb.get(c.get("imdb_id")) if c.get("imdb_id") else None)
@@ -579,6 +595,8 @@ class TVRecommender:
             base = 0.55 * quality + 0.25 * pop + 0.2 * ext
         pos = [f for f in um["films"] if f["weight"] > 0][:40]
         sim_pos = np.asarray((V @ sparse.vstack([f["vec"] for f in pos]).T).todense()) if pos else None
+        dis = ctx.get("dislike")
+        sim_dis = pct_rank(np.asarray((V @ dis.T).todense()).ravel()) if dis is not None else np.zeros(len(cands))
         for k, c in enumerate(cands):
             reasons = []
             b = base[k]
@@ -616,6 +634,8 @@ class TVRecommender:
                 total_r = max(1, len(rec_idx) - 1)
                 age = (len(rec_idx) - 1 - rec_idx[c["tmdb_id"]]) / total_r
                 final *= 0.25 + 0.60 * age
+            if sim_dis[k] > 0.7:
+                final *= 1 - 0.35 * (sim_dis[k] - 0.7) / 0.3
             final *= taste_genre_factor(um.get("genre_share"), c["genres"], ctx.get("chosen_genres", ()))
             sh_share = um.get("superhero_share")
             if sh_share is not None and sh_share < 0.04 and is_superhero(c.get("title"), c.get("kw")):

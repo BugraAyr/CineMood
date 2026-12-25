@@ -332,9 +332,10 @@ class Recommender:
                 um.n_cf = len(ur)
 
         rated = [f["rating"] for f in entries if f.get("rating")]
-        mean = float(np.mean(rated)) if rated else 3.25
-        # z-score the user's own scale (Letterboxd users often rate in a narrow band, e.g. 2.5–4)
-        std = max(float(np.std(rated)) if len(rated) > 2 else 0.75, 0.5)
+        # Bayesian-shrunk baseline toward neutral 3.0★ (clamped to [2.5, 3.6]): prevents 1-rating profiles from
+        # zeroing out (r - mean == 0) and prevents selective raters from getting negative weights on 4★/4.5★ favourites
+        mean = float(np.clip((sum(rated) + 8 * 3.0) / (len(rated) + 8), 2.5, 3.6)) if rated else 3.0
+        std = max(float(np.std(rated)) if len(rated) > 4 else 0.75, 0.5)
         vecs, weights, years, ml_pairs = [], [], [], []
         for f in entries:
             tid = int(f["tmdb_id"])
@@ -669,7 +670,7 @@ class Recommender:
         pos = [f for f in um.films[:60] if f["weight"] > 0][:40]
         sim_pos = np.asarray((V @ sparse.vstack([f["vec"] for f in pos]).T).todense()) if pos else None
         # "not interested" feedback: films very similar to the ones you dismissed sink
-        dis = getattr(um, "dislike", None)
+        dis = ctx.get("dislike")
         sim_dis = pct_rank(np.asarray((V @ dis.T).todense()).ravel()) if dis is not None else np.zeros(n)
         finals, reasons_all = [], []
         for k, c in enumerate(cands):
@@ -991,7 +992,7 @@ class Recommender:
             return {"items": [], "context": ctx, "user": self._user_summary(um)}
 
         # ---- 3) score, fetch runtimes for the best external ones, re-score
-        um.dislike = await self._dislike_vector(disliked)
+        ctx["dislike"] = await self._dislike_vector(disliked)
         self._score(cands, um, ctx)
         if f.providers and self.tmdb.available:
             # prioritise TMDB discover candidates already known to be on the chosen streaming services
@@ -1014,6 +1015,7 @@ class Recommender:
                     if not c["genres"]:
                         c["genres"] = [g["name"] for g in d.get("genres", [])]
                     c["countries"] = [x["iso_3166_1"] for x in d.get("production_countries", [])] or c.get("countries")
+                    c["lang"] = d.get("original_language") or c.get("lang")
                     kws = [k["name"] for k in (d.get("keywords") or {}).get("keywords", [])]
                     if kws:
                         c["kw"] = kws
@@ -1049,7 +1051,8 @@ class Recommender:
         items = await asyncio.gather(*(self._card(c, lang, region) for c in final))
         for it, m in zip(items, self.match_percent(final, best)):
             it["match"] = m
-        return {"items": items, "context": ctx, "user": self._user_summary(um)}
+        ctx_clean = {k: v for k, v in ctx.items() if k not in ("dislike", "recent", "recent_idx")}
+        return {"items": items, "context": ctx_clean, "user": self._user_summary(um)}
 
     async def _user_directors(self, um):
         """Directors of the films the user rated highest (needs >=2 loved films or one 5-star)."""
