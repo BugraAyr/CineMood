@@ -391,12 +391,12 @@ class TVRecommender:
             return {"items": [], "offline": True}
         all_person_mode = bool(f.people_active and f.person_scope == "all")
         um = self.build_user(profile_id)
-        eff_req_mood = "normal" if all_person_mode else mood
+        eff_req_mood = mood if (not all_person_mode or f.person_sort == "score") else "normal"
         ctx = self.e.context.build(eff_req_mood, strategy, device, companion, hour, weekday, month, weather)
         ctx["discovery"], ctx["seed"], ctx["only_watchlist"] = discovery, (None if all_person_mode else seed), f.only_watchlist
         from .recommender import apply_genre_override, _sort_person_items
         apply_genre_override(ctx, f)
-        recent_list = [] if all_person_mode else [int(x) for x in list(recent)[-80:]]
+        recent_list = [] if f.people_active else [int(x) for x in list(recent)[-80:]]
         ctx["recent"] = set(recent_list)
         ctx["recent_idx"] = {tid: i for i, tid in enumerate(recent_list)}
         base_excl = set() if all_person_mode else set(int(x) for x in exclude)

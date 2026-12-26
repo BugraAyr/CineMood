@@ -348,10 +348,10 @@ class DePaulContextLearner:
 # 4) Device x runtime (Bayesian prior, softened from the original "aggressive" version)
 # ---------------------------------------------------------------------------
 DEVICE_RUNTIME_PRIOR = {
-    "phone":   {"Short": 1.25, "Medium": 0.95, "Long": 0.65},
-    "tablet":  {"Short": 1.1, "Medium": 1.0, "Long": 0.85},
-    "tv":      {"Short": 0.95, "Medium": 1.0, "Long": 1.15},
-    "desktop": {"Short": 1.0, "Medium": 1.0, "Long": 1.0},
+    "phone":   {"Short": 1.32, "Medium": 0.94, "Long": 0.56},
+    "tablet":  {"Short": 1.12, "Medium": 1.0, "Long": 0.84},
+    "tv":      {"Short": 0.90, "Medium": 1.0, "Long": 1.22},
+    "desktop": {"Short": 1.0, "Medium": 1.02, "Long": 0.98},
 }
 
 
@@ -437,6 +437,10 @@ class ContextScorer:
                 m *= 1.18
             if ctx["effective_mood"] == "epic" and runtime and runtime >= 130:
                 m *= 1.12
+        if ctx.get("genre_override"):
+            chosen_hits = len(g & set(ctx.get("chosen_genres") or []))
+            if chosen_hits >= 2:
+                m *= 1.0 + 0.55 * (chosen_hits - 1)   # picking 2+ genres strongly prioritises films matching all of them
         if ctx.get("genre_override") and g & set(ctx.get("mood_core") or []):
             m *= 1.6      # e.g. Drama filter + "funny" mood -> comedy-dramas first
             reasons.append(("mood", sorted(g & set(ctx["mood_core"]))[:2]))
@@ -469,14 +473,30 @@ class ContextScorer:
                 m *= 0.92
         if temp is not None and temp <= 5 and g & {"Family", "Fantasy", "Animation", "Romance"}:
             m *= 1.05
-        # companion (survey + DePaul) ------------------------------------------
+        # companion (survey + DePaul + sharp social rules) ---------------------
         if ctx["companion"] in ("family", "friends"):
             m *= self.survey.multiplier("companion", ctx["companion"], genres)
         m *= self.depaul.multiplier(ctx["week"], ctx["companion"], genres)
-        if ctx["companion"] == "family" and g & {"Horror"}:
-            m *= 0.7
+        if not ctx.get("genre_override"):
+            if ctx["companion"] == "family":
+                if g & {"Horror"}:
+                    m *= 0.35
+                elif g & {"Crime", "Thriller"} and not (g & {"Family", "Animation", "Comedy", "Adventure"}):
+                    m *= 0.76
+                if g & {"Family", "Animation", "Adventure", "Comedy"}:
+                    m *= 1.22
+            elif ctx["companion"] == "partner":
+                if g & {"Romance", "Comedy", "Drama", "Mystery"}:
+                    m *= 1.18
+                if g & {"War"} and ctx["effective_mood"] not in ("epic", "true_story"):
+                    m *= 0.82
+            elif ctx["companion"] == "friends":
+                if g & {"Comedy", "Action", "Horror", "Thriller", "Mystery", "Adventure"}:
+                    m *= 1.18
         # device -------------------------------------------------------------
         m *= self.survey.multiplier("device", ctx["device"], genres)
+        if ctx["device"] == "tv" and g & {"Science Fiction", "Fantasy", "Adventure", "Action", "War"}:
+            m *= 1.08
         cat = runtime_category(runtime)
         dev_mult = DEVICE_RUNTIME_PRIOR.get(ctx["device"], {}).get(cat, 1.0)
         if ctx["late"] and cat == "Long":

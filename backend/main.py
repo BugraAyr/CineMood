@@ -250,7 +250,7 @@ def _save_env_value(key: str, value: str):
 @app.get("/api/health")
 async def health():
     r = rec()
-    return {"ok": True, "auth": bool(config.APP_PASSWORD), "tmdb": r.tmdb.available,
+    return {"ok": True, "version": "2.2", "auth": bool(config.APP_PASSWORD), "tmdb": r.tmdb.available,
             "tmdb_configured": bool(r.tmdb.api_key), "can_setup_tmdb": not config.REQUIRE_PASSWORD,
             "imdb": r.imdb.ready, "omdb": bool(r.omdb.key),
             "catalog": len(r.e.catalog), "region": config.DEFAULT_REGION,

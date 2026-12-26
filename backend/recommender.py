@@ -585,6 +585,13 @@ class Recommender:
                 tasks.append(self.tmdb.discover(gids, page=page, min_votes=150,
                                                 **{**extra, "vote_count.lte": 2500, "vote_average.gte": max(7.0, f.min_rating or 0)}))
                 meta.append(("discover", None))
+        if f.genres and len(f.genres) >= 2:
+            # multi-genre filter: explicitly fetch films carrying ALL chosen genres together too
+            and_gids = [GENRE_NAME_TO_ID[g] for g in f.genres if g in GENRE_NAME_TO_ID][:3]
+            if len(and_gids) >= 2:
+                for page in range(1, min(3 * (rnd + 1), 8) + 1):
+                    tasks.append(self.tmdb.discover(and_gids, page=page, min_votes=max(10, mv // 2), genres_and=True, **extra))
+                    meta.append(("discover", None))
         if f.genres and ctx.get("mood_core"):
             # genre filter + mood: also fetch films that are BOTH (e.g. Drama AND Comedy = comedy-dramas)
             both = [GENRE_NAME_TO_ID[g] for g in f.genres if g in GENRE_NAME_TO_ID][:2]
@@ -803,6 +810,16 @@ class Recommender:
              and not set(c["genres"]) & avoid],
             [c for c in cands if mood_fit(ctx, c["genres"]) > 0],
         ]
+        chosen_g = set(ctx.get("chosen_genres") or [])
+        if len(chosen_g) >= 2:
+            t_pool = tiers[0] if len(tiers[0]) >= n else tiers[1]
+            multi = [c for c in t_pool if len(set(c["genres"] or []) & chosen_g) >= min(2, len(chosen_g))]
+            if len(multi) >= n:
+                return multi
+            if len(multi) >= 3:
+                m_ids = {c["tmdb_id"] for c in multi}
+                rest = sorted([c for c in t_pool if c["tmdb_id"] not in m_ids], key=lambda c: -c["score"])[: n - len(multi)]
+                return multi + rest
         mc = set(ctx.get("mood_core") or []) if ctx.get("genre_override") else set()
         if mc:
             # genre filter + mood: films that fit both come first (Drama + funny -> comedy-dramas)
@@ -897,11 +914,12 @@ class Recommender:
         f.region = region
         all_person_mode = bool(f.people_active and f.person_scope == "all")
         um = self.build_group([profile_id, partner_id]) if partner_id else self.build_user(profile_id, ml_user_id)
-        eff_req_mood = "normal" if all_person_mode else mood
+        # in 'all' filmography mode with default 'score' sort, keep mood as a soft ranking signal (without _mood_gate hiding anything!)
+        eff_req_mood = mood if (not all_person_mode or f.person_sort == "score") else "normal"
         ctx = e.context.build(eff_req_mood, strategy, device, companion, hour, weekday, month, weather)
         ctx["discovery"], ctx["seed"], ctx["only_watchlist"] = discovery, (None if all_person_mode else seed), f.only_watchlist
         apply_genre_override(ctx, f)
-        recent_list = [] if all_person_mode else [int(x) for x in list(recent)[-80:]]
+        recent_list = [] if f.people_active else [int(x) for x in list(recent)[-80:]]
         ctx["recent"] = set(recent_list)
         ctx["recent_idx"] = {tid: i for i, tid in enumerate(recent_list)}
         base_excl = set() if all_person_mode else set(int(x) for x in exclude)

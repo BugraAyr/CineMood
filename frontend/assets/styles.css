@@ -380,3 +380,19 @@ main { position: relative; z-index: 1; max-width: 1320px; margin: 0 auto; paddin
 .mood-tabs button { border: 0; background: transparent; padding: 6px 12px; border-radius: 999px; font: 700 12px var(--font); color: var(--muted); transition: .16s; }
 .mood-tabs button:hover { color: var(--text); }
 .mood-tabs button.on { background: rgba(255,255,255,.11); color: var(--text); box-shadow: inset 0 0 0 1px rgba(255,255,255,.08); }
+.person-opts-bar { display: flex; align-items: center; gap: 10px 16px; flex-wrap: wrap; padding: 10px 14px; margin: 0 18px 16px;
+  border-radius: 13px; background: rgba(139,92,246,.08); border: 1px solid rgba(139,92,246,.24); font-size: 12.5px; color: var(--muted); }
+.person-opts-bar .seg { padding: 3px; }
+.person-opts-bar .seg button { padding: 6px 12px; font-size: 12px; }
+.res-person-bar { display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap; padding: 11px 15px; margin: -4px 0 18px;
+  border-radius: 14px; background: rgba(139,92,246,.09); border: 1px solid rgba(139,92,246,.26); font-size: 13px; }
+.res-person-bar .seg { padding: 3px; }
+.res-person-bar .seg button { padding: 6px 12px; font-size: 12px; }
+.seen-pill { background: rgba(52,211,153,.2); border: 1px solid rgba(52,211,153,.45); color: #a7f3d0; font-weight: 800; font-size: 11px;
+  padding: 3px 8px; border-radius: 999px; backdrop-filter: blur(8px); }
+.live-pill { cursor: pointer; background: rgba(52,211,153,.14); border-color: rgba(52,211,153,.38); color: #a7f3d0; transition: .16s; }
+.live-pill:hover { background: rgba(52,211,153,.24); color: #fff; }
+.act-fchip { display: inline-flex; align-items: center; gap: 5px; }
+.act-fchip button { border: 0; background: rgba(0,0,0,.25); color: inherit; width: 17px; height: 17px; border-radius: 50%; font-size: 10px;
+  padding: 0; display: grid; place-items: center; line-height: 1; }
+.act-fchip button:hover { background: rgba(255,107,107,.55); color: #fff; }

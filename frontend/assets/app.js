@@ -17,7 +17,7 @@
     maxRuntime: store.get("maxRuntime", null),
     onlyNew: false,
     hidden: store.get("hidden", []),
-    filters: Object.assign({ runtime_mode: "any", genres: [], exclude_genres: [], countries: [], year_from: null, year_to: null, min_rating: null, providers: [], only_watchlist: false, actors: [], directors: [], people_mode: "any" }, store.get("filters", {})),
+    filters: Object.assign({ runtime_mode: "any", genres: [], exclude_genres: [], countries: [], year_from: null, year_to: null, min_rating: null, providers: [], only_watchlist: false, actors: [], directors: [], people_mode: "any", person_scope: "recommend", person_sort: "score" }, store.get("filters", {})),
     weather: null, city: store.get("city", "İstanbul"), useWeather: store.get("useWeather", true),
     discovery: store.get("discovery", "balanced"), seed: null,
     filtersOpen: false, moodCat: "all", partner: store.get("partner", null), providerList: {},
@@ -28,6 +28,8 @@
   if (!Array.isArray(S.filters.actors)) S.filters.actors = [];
   if (!Array.isArray(S.filters.directors)) S.filters.directors = [];
   if (!["any", "all"].includes(S.filters.people_mode)) S.filters.people_mode = "any";
+  if (!["recommend", "all"].includes(S.filters.person_scope)) S.filters.person_scope = "recommend";
+  if (!["score", "popular", "newest", "oldest"].includes(S.filters.person_sort)) S.filters.person_sort = "score";
   const T = () => I18N[S.lang];
   const $ = (s, el = document) => el.querySelector(s);
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -229,10 +231,13 @@
   }
 
   function tmdbBanner() {
-    if (!S.health || S.health.tmdb) return "";
+    const stale = S.health && S.health.version !== "2.2"
+      ? `<div class="banner" style="background:rgba(245,158,11,.14);border-color:rgba(245,158,11,.4);color:#fde68a">🔄 ${esc(T().stale_server)}</div>`
+      : "";
+    if (!S.health || S.health.tmdb) return stale;
     const t = T();
     if (!S.health.tmdb_configured && S.health.can_setup_tmdb) {
-      return `<form class="banner" id="tmdbSetupForm" style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;justify-content:space-between">
+      return stale + `<form class="banner" id="tmdbSetupForm" style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;justify-content:space-between">
         <div style="flex:1;min-width:240px"><b>🔑 ${t.tmdb_setup_title}</b> — ${t.tmdb_setup_sub}
           <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener"><u>${t.tmdb_setup_link}</u></a></div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -240,7 +245,7 @@
           <button class="btn btn-primary" id="tmdbKeyBtn" style="padding:7px 14px">${t.tmdb_setup_save}</button>
         </div></form>`;
     }
-    return `<div class="banner">⚠ ${t.offline}</div>`;
+    return stale + `<div class="banner">⚠ ${t.offline}</div>`;
   }
   function bindTmdbSetup() {
     const form = $("#tmdbSetupForm"); if (!form) return;
@@ -370,7 +375,8 @@
       : `<span class="chip small p-quick" data-open-people>🎭🎬 ${t.f_people_hint}</span>`;
     return `<details class="filters glass" ${S.filtersOpen ? "open" : ""} id="filterBox">
       <summary><span>🎛 ${t.filters}</span>${n ? `<span class="chip accent small">${n} ${t.active_filters}</span>` : ""}${summaryPeople}
-        <span style="flex:1"></span>${n ? `<button class="btn btn-ghost" id="fClear" style="padding:6px 12px">${t.clear}</button>` : ""}</summary>
+        <span id="filterLiveStatus"></span>
+        <span style="flex:1"></span>${n ? `<button type="button" class="btn btn-ghost" id="fClear" style="padding:6px 12px">${t.clear}</button>` : ""}</summary>
       <div class="person-grid">
         <div class="person-picker" data-picker="actor">
           <label>🎭 ${t.f_actors}</label>
@@ -391,11 +397,21 @@
           <div class="person-tags">${directors.map(p => personTagHTML(p, "director")).join("")}</div>
         </div>
       </div>
-      ${totalPeople >= 2 ? `<div class="people-mode-row"><span>${t.people_mode_label}</span>
-        <div class="seg" data-fseg="people_mode">
-          <button type="button" data-v="any" class="${(f.people_mode || "any") === "any" ? "on" : ""}">${t.people_any}</button>
-          <button type="button" data-v="all" class="${f.people_mode === "all" ? "on" : ""}">🤝 ${t.people_all}</button>
-        </div></div>` : ""}
+      ${totalPeople >= 1 ? `<div class="person-opts-bar">
+        <span>${t.person_scope_label}</span>
+        <div class="seg" data-fseg="person_scope">
+          <button type="button" data-v="recommend" class="${(f.person_scope || "recommend") === "recommend" ? "on" : ""}">${t.person_scope_rec}</button>
+          <button type="button" data-v="all" class="${f.person_scope === "all" ? "on" : ""}">${tv ? t.person_scope_all_tv : t.person_scope_all}</button>
+        </div>
+        ${f.person_scope === "all" ? `<span>${t.person_sort_label}</span>
+          <div class="seg" data-fseg="person_sort">${Object.entries(t.person_sorts).map(([sk, sl]) =>
+            `<button type="button" data-v="${sk}" class="${(f.person_sort || "score") === sk ? "on" : ""}">${sl}</button>`).join("")}</div>` : ""}
+        ${totalPeople >= 2 ? `<span>${t.people_mode_label}</span>
+          <div class="seg" data-fseg="people_mode">
+            <button type="button" data-v="any" class="${(f.people_mode || "any") === "any" ? "on" : ""}">${t.people_any}</button>
+            <button type="button" data-v="all" class="${f.people_mode === "all" ? "on" : ""}">🤝 ${t.people_all}</button>
+          </div>` : ""}
+      </div>` : ""}
       <div class="f-grid">
         <div class="f-block"><label>${t.max_runtime}</label><div class="seg" data-fseg="runtime_mode">${Object.entries(lengths).map(([k, v]) =>
           `<button data-v="${k}" class="${f.runtime_mode === k ? "on" : ""}" title="${k === "short" ? (S.lang === "tr" ? "40 dakikadan kısa" : "under 40 minutes") : ""}">${v}</button>`).join("")}</div></div>
@@ -434,9 +450,16 @@
       f.providers = on ? f.providers.filter(x => !ids.includes(x)) : [...new Set([...f.providers, ...ids])]; saveFilters();
     });
   }
-  function saveFilters(rerender = true) {
+  function saveFilters(rerender = true, keepOpen = false) {
     store.set("filters", S.filters); S.results = null; S.tvResults = null;
-    if (rerender) { const box = $("#filterBox"); S.filtersOpen = true; box.outerHTML = filterPanel(S.mode === "tv"); bindFilters(); }
+    if (rerender) {
+      const box = $("#filterBox");
+      if (box) {
+        S.filtersOpen = keepOpen ? box.open : true;
+        box.outerHTML = filterPanel(S.mode === "tv");
+        bindFilters();
+      }
+    }
     recommend();
   }
   function addPersonFilter(role, person, openDrawer = true) {
@@ -555,7 +578,7 @@
     });
     bindProviderChips();
     const ow = $("#fOnlyWl"); if (ow) ow.onchange = () => { S.filters.only_watchlist = ow.checked; saveFilters(); };
-    const cl = $("#fClear"); if (cl) cl.onclick = e => { e.preventDefault(); e.stopPropagation(); S.filters = { runtime_mode: "any", genres: [], exclude_genres: [], countries: [], year_from: null, year_to: null, min_rating: null, providers: [], only_watchlist: false, actors: [], directors: [], people_mode: "any" }; saveFilters(); };
+    const cl = $("#fClear"); if (cl) cl.onclick = e => { e.preventDefault(); e.stopPropagation(); S.filters = { runtime_mode: "any", genres: [], exclude_genres: [], countries: [], year_from: null, year_to: null, min_rating: null, providers: [], only_watchlist: false, actors: [], directors: [], people_mode: "any", person_scope: "recommend", person_sort: "score" }; saveFilters(); };
   }
 
   function bindDiscover() {
@@ -576,6 +599,16 @@
       recommend();
     }));
     $("#btnRecommend").onclick = () => {
+      const hasPeopleAll = ((S.filters.actors?.length || 0) + (S.filters.directors?.length || 0)) > 0 && S.filters.person_scope === "all";
+      if (S._filterFresh || hasPeopleAll) {
+        S._filterFresh = false;
+        const cur = S.mode === "tv" ? S.tvResults : S.results;
+        if (cur && cur.items?.length) {
+          $("#results")?.scrollIntoView({ behavior: "smooth", block: "start" });
+          return;
+        }
+        return doRecommend(true);
+      }
       const cur = (S.mode === "tv" ? S.tvResults : S.results)?.items || [];
       if (cur.length) {
         S._shown = [...new Set([...(S._shown || []), ...cur.map(i => i.tmdb_id)])].slice(-300);
@@ -654,33 +687,52 @@
   }
 
   let recTimer, recSeq = 0;
-  function autoRecommend() { recommend(); }
-  function recommend(scroll) {
-    clearTimeout(recTimer); S._shown = []; S.seed = null; S._round = 0;
-    recTimer = setTimeout(() => doRecommend(scroll), 150);
+  function setFilterLiveStatus(html, clickable = false) {
+    const el = $("#filterLiveStatus");
+    if (!el) return;
+    if (!html) { el.innerHTML = ""; return; }
+    el.innerHTML = `<span class="chip small ${clickable ? "live-pill" : ""}">${html}</span>`;
+    if (clickable) el.onclick = e => { e.preventDefault(); e.stopPropagation(); S._filterFresh = false; $("#results")?.scrollIntoView({ behavior: "smooth", block: "start" }); };
+    else el.onclick = null;
+  }
+  function autoRecommend() { recommend(false, true); }
+  function recommend(scroll, initial = false) {
+    clearTimeout(recTimer);
+    S._shown = []; S.seed = null; S._round = 0;
+    S.results = null; S.tvResults = null;
+    if (!initial) S._filterFresh = true;
+    setFilterLiveStatus(`⏳ ${esc(T().updating_live)}`);
+    recTimer = setTimeout(() => doRecommend(scroll), 100);
   }
   async function doRecommend(scroll, extraExclude) {
+    clearTimeout(recTimer);
     const box = $("#results"); if (!box) return;
     const seq = ++recSeq;
+    setFilterLiveStatus(`⏳ ${esc(T().updating_live)}`);
     box.innerHTML = `<h2 class="section-title">${T().recommending}</h2><div class="grid">${Array(10).fill('<div class="skeleton sk-card"></div>').join("")}</div>`;
-    if (scroll) box.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (scroll) { S._filterFresh = false; box.scrollIntoView({ behavior: "smooth", block: "start" }); }
     const n = now(); const tv = S.mode === "tv";
     try {
       const w = S.useWeather && S.weather ? { weather_kind: S.weather.kind, weather_temp: S.weather.temp } : {};
       const recentKey = tv ? "recent_tv" : "recent_movie";
       const fActors = S.filters.actors || [], fDirectors = S.filters.directors || [];
+      const hasPeople = (fActors.length + fDirectors.length) > 0;
+      const isAllWorks = hasPeople && S.filters.person_scope === "all";
       const personNames = Object.fromEntries([...fActors, ...fDirectors].map(p => [String(p.id), p.name]));
       const payloadFilters = { ...S.filters, actors: fActors.map(p => p.id), directors: fDirectors.map(p => p.id),
-        people_mode: S.filters.people_mode || "any", person_names: personNames };
+        people_mode: S.filters.people_mode || "any", person_scope: S.filters.person_scope || "recommend",
+        person_sort: S.filters.person_sort || "score", person_names: personNames };
+      const reqN = isAllWorks ? 160 : (hasPeople ? 60 : 19);
+      const exclList = isAllWorks ? [...(extraExclude || [])] : [...S.hidden, ...(extraExclude || [])];
       const common = { ...payloadFilters, ...w, discovery: S.discovery, seed: S.seed, round: S._round || 0, disliked: (S.hidden || []).slice(-40),
-        recent: store.get(recentKey, []).slice(-80), mood: S.mood, strategy: S.strategy, device: S.device, companion: S.companion, ...n, n: 19,
-        lang: S.lang, region: S.region, exclude: [...S.hidden, ...(extraExclude || [])], only_new: S.onlyNew };
+        recent: hasPeople ? [] : store.get(recentKey, []).slice(-80), mood: S.mood, strategy: S.strategy, device: S.device, companion: S.companion, ...n, n: reqN,
+        lang: S.lang, region: S.region, exclude: exclList, only_new: S.onlyNew };
       const res = tv
         ? await api("/api/tv/recommend", { method: "POST", body: JSON.stringify({ ...common, profile_id: S.tvProfileId }) })
         : await api("/api/recommend", { method: "POST", body: JSON.stringify({ ...common, profile_id: S.profileId,
             ml_user_id: S.profileId ? null : S.mlUser, partner_id: S.profileId && S.partner ? S.partner.id : null }) });
       if (seq !== recSeq) return;
-      if (res.offline) { box.innerHTML = `<div class="empty">⚠ ${T().offline}</div>`; return; }
+      if (res.offline) { setFilterLiveStatus(""); box.innerHTML = `<div class="empty">⚠ ${T().offline}</div>`; return; }
       if (!res.items.length && extraExclude && extraExclude.length) {
         // every matching title has been shown: start a fresh shuffle instead of an empty page
         S._shown = []; S._round = 0; S.seed = Math.floor(Math.random() * 2e9) + 1;
@@ -688,10 +740,13 @@
         return doRecommend(false);
       }
       if (tv) S.tvResults = res; else S.results = res;
-      // remember what was shown, so the next fresh request leans towards new titles
-      store.set(recentKey, [...store.get(recentKey, []).filter(x => !res.items.some(i => i.tmdb_id === x)), ...res.items.map(i => i.tmdb_id)].slice(-80));
+      if (!hasPeople) {
+        // remember what was shown, so the next fresh request leans towards new titles
+        store.set(recentKey, [...store.get(recentKey, []).filter(x => !res.items.some(i => i.tmdb_id === x)), ...res.items.map(i => i.tmdb_id)].slice(-80));
+      }
+      setFilterLiveStatus(S.filtersOpen ? esc(T().results_ready(res.items.length)) : "", S.filtersOpen);
       renderResults(res);
-    } catch (e) { if (seq === recSeq) box.innerHTML = `<div class="empty">${errMsg(e)}</div>`; }
+    } catch (e) { if (seq === recSeq) { setFilterLiveStatus(""); box.innerHTML = `<div class="empty">${errMsg(e)}</div>`; } }
   }
 
   function providerLogos(p, max = 3) {
@@ -707,11 +762,14 @@
   }
   function cardHTML(m, opts = {}) {
     const reasons = (m.reasons || []).map(reasonText).filter(Boolean).slice(0, 2);
+    const leftBadge = m.watched
+      ? `<span class="seen-pill">${esc(T().watched_badge)}</span>`
+      : (m.match ? `<span class="m">${m.match}% ${T().match}</span>` : "<span></span>");
     return `<article class="card" data-id="${m.tmdb_id}" data-media="${m.media || "movie"}">
       <div class="pwrap">
         <img src="${m.poster || posterApi(m.tmdb_id, m.media)}" alt="" loading="lazy"
           data-fallback="${posterApi(m.tmdb_id, m.media)}" data-title="${esc(m.title)}">
-        <div class="top-badges">${m.match ? `<span class="m">${m.match}% ${T().match}</span>` : "<span></span>"}
+        <div class="top-badges">${leftBadge}
           ${opts.hide ? `<span style="display:flex;gap:6px"><button class="hide-btn" data-seen="${m.tmdb_id}" data-media="${m.media || "movie"}" title="${T().mark_watched}">👁</button>
             <button class="hide-btn" data-hide="${m.tmdb_id}" title="${T().hide}">✕</button></span>` : ""}</div>
         <div class="provs">${providerLogos(m.providers)}</div>
@@ -722,28 +780,65 @@
     </article>`;
   }
 
+  function activeNonPersonBadgesHTML() {
+    const t = T(), f = S.filters, chips = [];
+    (f.genres || []).forEach(g => chips.push(`<span class="chip small act-fchip">✓ ${esc(gName(g))}<button type="button" data-rm-fkind="genre" data-rm-fval="${esc(g)}">✕</button></span>`));
+    (f.exclude_genres || []).forEach(g => chips.push(`<span class="chip small act-fchip" style="color:#fecaca">⊘ ${esc(gName(g))}<button type="button" data-rm-fkind="exgenre" data-rm-fval="${esc(g)}">✕</button></span>`));
+    (f.countries || []).forEach(c => chips.push(`<span class="chip small act-fchip">🌍 ${esc(t.countries[c] || c)}<button type="button" data-rm-fkind="country" data-rm-fval="${esc(c)}">✕</button></span>`));
+    if (f.runtime_mode && f.runtime_mode !== "any") {
+      const rl = (S.mode === "tv" ? t.lengths_tv : t.lengths)[f.runtime_mode] || f.runtime_mode;
+      chips.push(`<span class="chip small act-fchip">⏱ ${esc(rl)}<button type="button" data-rm-fkind="runtime">✕</button></span>`);
+    }
+    if (f.min_rating) chips.push(`<span class="chip small act-fchip">★ ${f.min_rating}+<button type="button" data-rm-fkind="rating">✕</button></span>`);
+    if (f.year_from || f.year_to) chips.push(`<span class="chip small act-fchip">📅 ${f.year_from || "…"}–${f.year_to || "…"}<button type="button" data-rm-fkind="years">✕</button></span>`);
+    if (f.only_watchlist) chips.push(`<span class="chip small act-fchip">🔖 Watchlist<button type="button" data-rm-fkind="wl">✕</button></span>`);
+    return chips.join("");
+  }
+
   function renderResults(res) {
     const box = $("#results"); if (!box) return;
     const t = T(); const items = res.items || [];
-    if (!items.length) { box.innerHTML = `<div class="empty">${t.no_results}<br><small style="color:var(--dim)">${t.loosen}</small></div>`; return; }
+    const tv = S.mode === "tv";
+    const hasPeople = ((S.filters.actors?.length || 0) + (S.filters.directors?.length || 0)) > 0;
+    const isAllWorks = hasPeople && S.filters.person_scope === "all";
+    const pStats = res.person_stats;
+    if (!items.length) {
+      const showAllBtn = hasPeople && !isAllWorks && pStats?.watched_hidden > 0
+        ? `<div style="margin-top:14px"><button type="button" class="btn btn-primary" data-set-pscope="all">${esc(t.show_all_works(pStats.total, pStats.watched_hidden))}</button></div>`
+        : "";
+      box.innerHTML = `<div class="empty">${t.no_results}<br><small style="color:var(--dim)">${t.loosen}</small>${showAllBtn}</div>`;
+      return;
+    }
     const [f, ...rest] = items;
     const reasons = (f.reasons || []).map(reasonText).filter(Boolean);
     const moodLbl = t.moods[res.context.effective_mood]?.[0] || "";
+    const personBar = hasPeople ? `<div class="res-person-bar">
+      <div class="seg" data-rscope>
+        <button type="button" data-set-pscope="recommend" class="${!isAllWorks ? "on" : ""}">${t.person_scope_rec}</button>
+        <button type="button" data-set-pscope="all" class="${isAllWorks ? "on" : ""}">${tv ? t.person_scope_all_tv : t.person_scope_all}${pStats?.total ? ` (${pStats.total})` : ""}</button>
+      </div>
+      ${!isAllWorks && pStats?.watched_hidden > 0 ? `<button type="button" class="chip small live-pill" data-set-pscope="all">${esc(t.show_all_works(pStats.total, pStats.watched_hidden))}</button>` : ""}
+      ${isAllWorks ? `<span style="color:var(--muted)">${t.person_sort_label}</span>
+        <div class="seg">${Object.entries(t.person_sorts).map(([sk, sl]) =>
+          `<button type="button" data-set-psort="${sk}" class="${(S.filters.person_sort || "score") === sk ? "on" : ""}">${sl}</button>`).join("")}</div>
+        <span class="chip small">${esc(t.total_works(items.length))}</span>` : ""}
+    </div>` : "";
     box.innerHTML = `
       <h2 class="section-title"><span class="num">3</span>${t.results_title}
         <span class="chip accent small">${MOOD_EMOJI[res.context.effective_mood] || ""} ${moodLbl}</span>
-        ${res.context.genre_override ? res.context.boost.map(g => `<span class="chip small">🎭 ${esc(gName(g))}</span>`).join("") : ""}
         ${(S.filters.directors || []).map(p => personTagHTML(p, "director", true)).join("")}
         ${(S.filters.actors || []).map(p => personTagHTML(p, "actor", true)).join("")}
+        ${activeNonPersonBadgesHTML()}
         ${res.user?.kind && res.user.kind !== "guest" ? `<span class="chip small">${esc(res.user.name || "")}</span>` : ""}
-        <span style="flex:1"></span><button class="btn btn-ghost" id="btnReroll">🔄 ${t.reroll}</button></h2>
+        <span style="flex:1"></span>${!isAllWorks ? `<button class="btn btn-ghost" id="btnReroll">🔄 ${t.reroll}</button>` : ""}</h2>
+      ${personBar}
       <div class="featured">
         <div class="bd" style="background-image:url('${f.backdrop || f.poster || ""}')"></div>
         <div class="inner">
           <img class="poster" src="${f.poster || posterApi(f.tmdb_id, f.media, "w500")}" alt=""
             data-fallback="${posterApi(f.tmdb_id, f.media, "w500")}" data-title="${esc(f.title)}">
           <div>
-            <span class="badge-match">● ${f.match}% ${t.match}</span>
+            <span class="badge-match">${f.watched ? esc(t.watched_badge) + (f.rating ? " · " + stars(f.rating) : "") : `● ${f.match}% ${t.match}`}</span>
             <h2>${esc(f.title)}</h2>
             <div class="meta-line">${f.year || ""}<i class="dot"></i>${f.media === "tv" ? `${f.seasons ? f.seasons + " " + t.season_word + " · " : ""}${runtime(f.runtime)} ${t.per_episode}` : runtime(f.runtime)}<i class="dot"></i>${(f.genres || []).slice(0, 3).map(gName).join(" / ")}
               ${ratingBits(f) ? `<i class="dot"></i>${ratingBits(f)}` : ""}</div>
@@ -753,25 +848,26 @@
               <button class="btn btn-primary" data-open="${f.tmdb_id}" data-media="${f.media || "movie"}" data-trailer="1">▶ ${t.trailer}</button>
               <button class="btn btn-ghost" data-open="${f.tmdb_id}" data-media="${f.media || "movie"}">${t.details}</button>
               <button class="btn btn-ghost" data-seen="${f.tmdb_id}" data-media="${f.media || "movie"}">👁 ${t.mark_watched}</button>
-              <button class="btn btn-ghost" data-hide="${f.tmdb_id}">✕ ${t.hide}</button>
+              ${!isAllWorks ? `<button class="btn btn-ghost" data-hide="${f.tmdb_id}">✕ ${t.hide}</button>` : ""}
             </div>
           </div>
         </div>
       </div>
-      <div class="grid">${rest.map(m => cardHTML(m, { hide: true })).join("")}</div>
-      <div style="text-align:center;margin-top:30px"><button class="btn btn-ghost" id="btnMore">↻ ${t.more}</button></div>`;
+      <div class="grid">${rest.map(m => cardHTML(m, { hide: !isAllWorks })).join("")}</div>
+      ${!isAllWorks ? `<div style="text-align:center;margin-top:30px"><button class="btn btn-ghost" id="btnMore">↻ ${t.more}</button></div>` : ""}`;
     const reroll = () => {
       S._shown = [...new Set([...(S._shown || []), ...items.map(i => i.tmdb_id)])].slice(-300);
       S.seed = Math.floor(Math.random() * 2e9) + 1;
       S._round = (S._round || 0) + 1;
       doRecommend(true, S._shown);
     };
-    $("#btnMore").onclick = reroll; $("#btnReroll").onclick = reroll;
-    S._reroll = reroll;
+    const btnMore = $("#btnMore"); if (btnMore) btnMore.onclick = reroll;
+    const btnReroll = $("#btnReroll"); if (btnReroll) btnReroll.onclick = reroll;
+    S._reroll = isAllWorks ? null : reroll;
     let fab = document.getElementById("fabReroll");
     if (!fab) { fab = document.createElement("button"); fab.id = "fabReroll"; fab.className = "fab"; document.body.appendChild(fab);
       fab.onclick = () => S._reroll && S._reroll(); }
-    fab.textContent = "🔄 " + t.reroll; fab.style.display = "";
+    fab.textContent = "🔄 " + t.reroll; fab.style.display = isAllWorks ? "none" : "";
   }
 
   // ------------------------------------------------------------------ modal / details
@@ -1087,6 +1183,34 @@
 
   // ------------------------------------------------------------------ global events
   document.addEventListener("click", e => {
+    const setScope = e.target.closest("[data-set-pscope]");
+    if (setScope) {
+      e.preventDefault(); e.stopPropagation();
+      S.filters.person_scope = setScope.dataset.setPscope;
+      saveFilters(true, true);
+      return;
+    }
+    const setSort = e.target.closest("[data-set-psort]");
+    if (setSort) {
+      e.preventDefault(); e.stopPropagation();
+      S.filters.person_sort = setSort.dataset.setPsort;
+      saveFilters(true, true);
+      return;
+    }
+    const rmF = e.target.closest("[data-rm-fkind]");
+    if (rmF) {
+      e.preventDefault(); e.stopPropagation();
+      const k = rmF.dataset.rmFkind, v = rmF.dataset.rmFval, f = S.filters;
+      if (k === "genre") f.genres = (f.genres || []).filter(x => x !== v);
+      else if (k === "exgenre") f.exclude_genres = (f.exclude_genres || []).filter(x => x !== v);
+      else if (k === "country") f.countries = (f.countries || []).filter(x => x !== v);
+      else if (k === "runtime") f.runtime_mode = "any";
+      else if (k === "rating") f.min_rating = null;
+      else if (k === "years") { f.year_from = null; f.year_to = null; }
+      else if (k === "wl") f.only_watchlist = false;
+      saveFilters(true, true);
+      return;
+    }
     const rmP = e.target.closest("[data-rm-person]");
     if (rmP) {
       e.preventDefault(); e.stopPropagation();
