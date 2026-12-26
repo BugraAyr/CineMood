@@ -250,6 +250,8 @@ def _save_env_value(key: str, value: str):
 @app.get("/api/health")
 async def health():
     r = rec()
+    if not r.tmdb.available and r.tmdb.api_key:
+        await r.tmdb.ensure_available()
     return {"ok": True, "version": "2.2", "auth": bool(config.APP_PASSWORD), "tmdb": r.tmdb.available,
             "tmdb_configured": bool(r.tmdb.api_key), "can_setup_tmdb": not config.REQUIRE_PASSWORD,
             "imdb": r.imdb.ready, "omdb": bool(r.omdb.key),

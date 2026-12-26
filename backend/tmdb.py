@@ -33,22 +33,45 @@ class TMDB:
         self.available = bool(api_key)
         self._mem = {}
 
-    async def start(self):
-        self.client = httpx.AsyncClient(timeout=config.HTTP_TIMEOUT, headers={"User-Agent": config.USER_AGENT})
-        if self.api_key:
+    async def _probe(self, retries=3):
+        if not self.api_key or self.client is None:
+            self.available = False
+            return False
+        self._last_probe = time.time()
+        last_err = None
+        for attempt in range(retries):
             try:
                 r = await self.client.get(BASE + "/configuration", params={"api_key": self.api_key})
                 if r.status_code == 200:
                     data = r.json()
                     self._mem[self._key("/configuration", {})] = data
                     self.available = True
-                else:
+                    return True
+                if r.status_code == 401:
+                    print("   ⚠ TMDB API key rejected (HTTP 401)")
                     self.available = False
-            except (httpx.HTTPError, ValueError):
-                self.available = False
-        else:
-            self.available = False
-        return self.available
+                    return False
+                last_err = f"HTTP {r.status_code}"
+            except (httpx.HTTPError, ValueError) as ex:
+                last_err = f"{type(ex).__name__}: {ex}"
+            if attempt + 1 < retries:
+                await asyncio.sleep(0.6 * (attempt + 1))
+        if last_err:
+            print(f"   ⚠ TMDB check failed: {last_err}")
+        self.available = False
+        return False
+
+    async def start(self):
+        self.client = httpx.AsyncClient(timeout=config.HTTP_TIMEOUT, headers={"User-Agent": config.USER_AGENT})
+        return await self._probe(retries=3)
+
+    async def ensure_available(self):
+        """If TMDB failed transiently at startup, automatically re-check on page refresh (throttled to every 15s)."""
+        if self.available or not self.api_key or self.client is None:
+            return self.available
+        if time.time() - getattr(self, "_last_probe", 0) < 15:
+            return False
+        return await self._probe(retries=1)
 
     async def set_key(self, api_key: str) -> bool:
         """Validate a new TMDB v3 API key and activate it live without restarting."""
