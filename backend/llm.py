@@ -120,6 +120,9 @@ COUNTRY_HINTS = {
 
 def _extract_json(text: str):
     text = (text or "").strip()
+    # Strip Qwen3 / DeepSeek-R1 reasoning blocks before looking for JSON
+    text = re.sub(r"<think>.*?</think>", "", text, flags=re.S | re.I).strip()
+    text = re.sub(r"<think>.*$", "", text, flags=re.S | re.I).strip()
     if text.startswith("```"):
         text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.S).strip()
     try:
@@ -152,7 +155,12 @@ def _sanitize_plan(raw: dict, prompt: str, lang: str, source: str):
         ss = str(s).strip()
         if ss and len(ss) <= 100 and ss not in seeds:
             seeds.append(ss)
-    countries = [str(c).strip().upper() for c in (raw.get("countries") or []) if re.match(r"^[A-Za-z]{2}$", str(c).strip())][:3]
+    pl = (prompt or "").lower()
+    # Guard against small/local LLMs hallucinating year/runtime/country filters the user never asked for
+    has_country_hint = any(re.search(pat, pl) for pat in COUNTRY_HINTS.values()) or bool(
+        re.search(r"\b(american|hollywood|european|asian|indian|bollywood|russian|nordic|scandinavian|spanish|mexican|brazilian|canadian|australian|chinese|hong kong|avrupa|asya|amerikan|rus|hint|iskandinav|meksika)\b", pl)
+    )
+    countries = [str(c).strip().upper() for c in (raw.get("countries") or []) if re.match(r"^[A-Za-z]{2}$", str(c).strip())][:3] if has_country_hint else []
 
     def _opt_int(v, lo, hi):
         try:
@@ -161,11 +169,13 @@ def _sanitize_plan(raw: dict, prompt: str, lang: str, source: str):
         except (TypeError, ValueError):
             return None
 
-    y_from = _opt_int(raw.get("year_from"), 1900, 2100)
-    y_to = _opt_int(raw.get("year_to"), 1900, 2100)
+    has_year_hint = bool(re.search(r"\b(?:19\d{2}|20\d{2}|[5-9]0['’]?(?:lar|ler|s)|2000['’]?(?:ler|s)|eski|klasik|yeni|güncel|guncel|son yıllar|old|classic|vintage|recent|modern|new|decade)\b", pl))
+    y_from = _opt_int(raw.get("year_from"), 1900, 2100) if has_year_hint else None
+    y_to = _opt_int(raw.get("year_to"), 1900, 2100) if has_year_hint else None
     if y_from and y_to and y_from > y_to:
         y_from, y_to = y_to, y_from
-    max_rt = _opt_int(raw.get("max_runtime"), 20, 300)
+    has_rt_hint = bool(re.search(r"\b(dk|dakika|min|mins|minute|minutes|saat|hour|hours|kısa|kisa|short|quick|uzun|long|under\s+\d)\b", pl))
+    max_rt = _opt_int(raw.get("max_runtime"), 20, 300) if has_rt_hint else None
     tr = (lang or "tr").lower().startswith("tr")
     summary = str(raw.get("summary") or prompt[:70]).strip()[:100]
     reason = str(raw.get("reason_label") or ("İsteğine özel" if tr else "Matches your request")).strip()[:80]
@@ -233,9 +243,19 @@ def heuristic_plan(prompt: str, media: str = "movie", lang: str = "tr"):
     elif re.search(r"(2\s*saat(?:ten)?\s*(?:kısa|kisa|az)|under 2 hours|120\s*dk)", pl):
         max_rt = 120
 
+    # Extract explicit reference title from "similar to X" / "like X" / "X gibi" / "X benzeri"
+    ref_m = (
+        re.search(r"(?:similar(?:\s+to|\s+like)?|movies?\s+like|films?\s+like|shows?\s+like|like)\s+[\"“']?([a-z0-9][a-z0-9'’:\- ]{2,45})", pl)
+        or re.search(r"[\"“']?([a-z0-9][a-z0-9'’:\- ]{2,45})[\"”']?\s+(?:gibi|benzeri|tarz[ıi]|tad[ıi]nda)", pl)
+    )
+    if ref_m:
+        ref_t = re.sub(r"\b(movies?|films?|shows?|series|ama|ve|but|under|with|please)\b.*$", "", ref_m.group(1)).strip(" ,.!?\"'’")
+        if len(ref_t) >= 3 and ref_t not in [s.lower() for s in seeds]:
+            seeds.insert(0, ref_t.title())
+
     # Add raw ASCII words >= 4 chars as extra keywords if nothing matched
     if not kws:
-        words = [w for w in re.findall(r"[a-z]{4,}", pl) if w not in ("film", "films", "movie", "movies", "show", "series", "watch", "want", "like", "with", "that", "this", "from", "good", "best")]
+        words = [w for w in re.findall(r"[a-z]{4,}", pl) if w not in ("film", "films", "movie", "movies", "show", "series", "watch", "want", "like", "similar", "some", "give", "that", "this", "from", "good", "best")]
         kws = words[:6]
 
     return _sanitize_plan({
@@ -323,11 +343,11 @@ class LLMPlanner:
         except Exception:
             pass
         try:
-            r = await self.client.get("http://127.0.0.1:1234/v1/models", timeout=1.5)
+            r = await self.client.get("http://127.0.0.1:1234/v1/models", timeout=2.0)
             if r.status_code == 200:
                 for m in (r.json() or {}).get("data", []):
                     mid = m.get("id")
-                    if mid:
+                    if mid and "embed" not in mid.lower():
                         out.append({"provider": "openai", "model": mid, "url": "http://127.0.0.1:1234/v1"})
         except Exception:
             pass
@@ -425,12 +445,22 @@ class LLMPlanner:
         return False, model
 
     async def _test_openai_compat(self, base_url: str, api_key: str, model: str):
+        is_local = "127.0.0.1" in base_url or "localhost" in base_url
+        if is_local:
+            # Verify local LM Studio / vLLM server via /models (avoids cold-start JIT timeout)
+            try:
+                r = await self.client.get(f"{base_url}/models", timeout=4.0)
+                if r.status_code == 200:
+                    ids = [m.get("id") for m in (r.json() or {}).get("data", []) if m.get("id")]
+                    return bool(ids) and (not model or model in ids)
+            except Exception:
+                return False
         try:
             r = await self.client.post(
                 f"{base_url}/chat/completions",
                 headers={"Authorization": f"Bearer {api_key}"},
                 json={"model": model, "messages": [{"role": "user", "content": "OK"}], "max_tokens": 5},
-                timeout=10.0,
+                timeout=12.0,
             )
             return r.status_code == 200
         except Exception:
@@ -476,21 +506,22 @@ class LLMPlanner:
         return ((r.json() or {}).get("message") or {}).get("content")
 
     async def _call_openai_compat(self, base_url: str, api_key: str, model: str, user_msg: str):
+        is_local = "127.0.0.1" in base_url or "localhost" in base_url
         payload = {
             "model": model,
-            "temperature": 0.4,
+            "temperature": 0.35,
             "messages": [
-                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "system", "content": SYSTEM_PROMPT + (" /no_think" if is_local else "")},
                 {"role": "user", "content": user_msg},
             ],
         }
-        if "127.0.0.1" not in base_url and "localhost" not in base_url:
+        if not is_local:
             payload["response_format"] = {"type": "json_object"}
         r = await self.client.post(
             f"{base_url}/chat/completions",
             headers={"Authorization": f"Bearer {api_key}"},
             json=payload,
-            timeout=25.0,
+            timeout=60.0 if is_local else 25.0,
         )
         if r.status_code != 200:
             return None

@@ -282,12 +282,27 @@
         <button class="mood ${S.mood === m ? "on" : ""}" data-mood="${m}" style="--mc:${MOOD_COLOR[m] || "#a78bfa"}">
           <span class="emo">${MOOD_EMOJI[m]}</span><b>${t.moods[m][0]}</b><small>${t.moods[m][1]}</small></button>`).join("");
   }
+  function syncMoodPromptState() {
+    const hasP = !!(S.prompt || "").trim();
+    const g = $("#moodGrid");
+    if (g) g.classList.toggle("prompt-dim", hasP);
+    const badge = $("#activeMoodChip");
+    if (badge) {
+      badge.innerHTML = hasP
+        ? esc(T().ai_mood_overridden)
+        : `${MOOD_EMOJI[S.mood] || ""} ${esc(T().moods[S.mood]?.[0] || "")}`;
+    }
+  }
   function bindMoodCards() {
     document.querySelectorAll(".mood").forEach(b => b.onclick = () => {
+      if (S.prompt) {
+        S.prompt = "";
+        const pb = $("#aiPromptBox");
+        if (pb) { pb.outerHTML = aiPromptBox(S.mode === "tv"); bindAiPrompt(S.mode === "tv"); }
+      }
       S.mood = b.dataset.mood; store.set("mood", S.mood);
       document.querySelectorAll(".mood").forEach(x => x.classList.toggle("on", x === b));
-      const badge = $("#activeMoodChip");
-      if (badge) badge.innerHTML = `${MOOD_EMOJI[S.mood] || ""} ${esc(T().moods[S.mood]?.[0] || "")}`;
+      syncMoodPromptState();
       $("#strategyBox").style.display = LIFT_MOODS.includes(S.mood) ? "" : "none";
       if (!LIFT_MOODS.includes(S.mood)) {
         S.strategy = "match";
@@ -368,14 +383,16 @@
         e.preventDefault();
         S.prompt = inp.value.trim();
         redraw();
+        syncMoodPromptState();
         recommend(true);
       };
     }
     const clr = $("#aiPromptClear");
-    if (clr) clr.onclick = () => { S.prompt = ""; redraw(); recommend(); };
+    if (clr) clr.onclick = () => { S.prompt = ""; redraw(); syncMoodPromptState(); recommend(); };
     box.querySelectorAll("[data-ai-ex]").forEach(b => b.onclick = () => {
       S.prompt = b.dataset.aiEx;
       redraw();
+      syncMoodPromptState();
       recommend(true);
     });
     const tog = $("#btnToggleLlmSetup");
@@ -486,6 +503,7 @@
     bindTmdbSetup();
     bindAiPrompt(tv);
     bindDiscover();
+    syncMoodPromptState();
     const cached = tv ? S.tvResults : S.results;
     if (cached) renderResults(cached); else autoRecommend();
   }
@@ -1349,6 +1367,7 @@
       S.prompt = "";
       const pb = $("#aiPromptBox");
       if (pb) { pb.outerHTML = aiPromptBox(S.mode === "tv"); bindAiPrompt(S.mode === "tv"); }
+      syncMoodPromptState();
       recommend();
       return;
     }

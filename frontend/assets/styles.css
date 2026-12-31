@@ -423,3 +423,5 @@ main { position: relative; z-index: 1; max-width: 1320px; margin: 0 auto; paddin
 .llm-grid .input, .llm-grid select { width: 100%; padding: 9px 11px; font-size: 13px; border-radius: 10px; }
 .llm-local-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 12px; align-items: center; font-size: 12px; color: var(--muted); }
 .llm-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.mood-grid.prompt-dim { opacity: .42; transition: opacity .2s; }
+.mood-grid.prompt-dim:hover { opacity: .88; }

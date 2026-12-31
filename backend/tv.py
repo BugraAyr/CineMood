@@ -447,7 +447,7 @@ class TVRecommender:
                     f.exclude_genres = [g for g in prompt_plan["exclude_genres"] if g not in (f.genres or [])]
         all_person_mode = bool(f.people_active and f.person_scope == "all")
         um = self.build_user(profile_id)
-        req_mood = prompt_plan["mood"] if (prompt_plan and mood == "normal" and prompt_plan.get("mood") != "normal") else mood
+        req_mood = prompt_plan["mood"] if prompt_plan else mood
         eff_req_mood = req_mood if (not all_person_mode or f.person_sort == "score") else "normal"
         ctx = self.e.context.build(eff_req_mood, strategy, device, companion, hour, weekday, month, weather)
         ctx["discovery"], ctx["seed"], ctx["only_watchlist"] = discovery, (None if all_person_mode else seed), f.only_watchlist
@@ -658,6 +658,13 @@ class TVRecommender:
             return res_e
         self._score(best, um, ctx)
         from .recommender import Recommender
+        if prompt_plan and not all_person_mode:
+            p_hits = [c for c in best if c.get("prompt_hit")]
+            if len(p_hits) >= min(n, 8):
+                best = p_hits
+            elif len(p_hits) >= 3:
+                hit_ids = {c["tmdb_id"] for c in p_hits}
+                best = p_hits + [c for c in best if c["tmdb_id"] not in hit_ids]
         if not all_person_mode:
             best = Recommender._mood_gate(best, ctx, n, soft=bool(f.people_active or prompt_plan))
         if not f.only_watchlist and not f.people_active:
@@ -749,7 +756,8 @@ class TVRecommender:
         dis = ctx.get("dislike")
         sim_dis = pct_rank(np.asarray((V @ dis.T).todense()).ravel()) if dis is not None else np.zeros(len(cands))
         pvec = ctx.get("prompt_vec")
-        sim_prompt = pct_rank(np.asarray((V @ pvec.T).todense()).ravel()) if pvec is not None else np.zeros(len(cands))
+        sim_prompt_raw = np.asarray((V @ pvec.T).todense()).ravel() if pvec is not None else np.zeros(len(cands))
+        sim_prompt = pct_rank(sim_prompt_raw) if pvec is not None else np.zeros(len(cands))
         pplan = ctx.get("prompt_plan")
         for k, c in enumerate(cands):
             reasons = []
@@ -835,16 +843,20 @@ class TVRecommender:
                 pkws = set(pplan.get("keywords") or [])
                 kw_hit = bool(c.get("prompt_kw")) or (bool(pkws) and any(str(k).lower() in pkws for k in (c.get("kw") or [])))
                 if c.get("prompt_seed"):
-                    final *= 2.05
+                    final *= 3.0
+                    c["prompt_hit"] = True
                     reasons.insert(0, ("prompt_match", pplan["reason_label"]))
                 elif kw_hit:
-                    final *= 1.55
+                    final *= 2.1
+                    c["prompt_hit"] = True
                     reasons.insert(0, ("prompt_match", pplan["reason_label"]))
-                elif sim_prompt[k] > 0.65:
-                    final *= 1.0 + 0.45 * (sim_prompt[k] - 0.5)
+                elif sim_prompt_raw[k] >= 0.14:
+                    final *= 1.0 + 0.55 * sim_prompt[k]
+                    c["prompt_hit"] = True
                     reasons.insert(0, ("prompt_match", pplan["reason_label"]))
                 else:
-                    final *= 0.72
+                    final *= 0.42
+                    c["prompt_hit"] = False
             if ctx.get("rewatch_fallback") and c["tmdb_id"] in um["watched"]:
                 reasons.append(("rewatch_pick", None))
             c["score"] = float(final)
