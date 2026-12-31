@@ -432,22 +432,36 @@ class LLMPlanner:
         return False, "invalid_llm_provider", {}
 
     async def _test_gemini(self, api_key: str, model: str):
-        for cand in dict.fromkeys([model, "gemini-2.5-flash", "gemini-2.0-flash"]):
-            try:
-                r = await self.client.post(
-                    f"https://generativelanguage.googleapis.com/v1beta/models/{cand}:generateContent",
-                    params={"key": api_key},
-                    json={"contents": [{"parts": [{"text": "Reply with OK"}]}],
-                          "generationConfig": {"maxOutputTokens": 8}},
-                    timeout=10.0,
-                )
-                if r.status_code == 200:
-                    return True, cand
-                if r.status_code in (400, 401, 403):
-                    return False, cand
-            except Exception:
-                return False, cand
-        return False, model
+        """Validate a Gemini API key via GET /v1beta/models (zero quota cost) and pick the best available flash model."""
+        try:
+            r = await self.client.get(
+                "https://generativelanguage.googleapis.com/v1beta/models",
+                params={"key": api_key, "pageSize": 100},
+                timeout=12.0,
+            )
+            if r.status_code != 200:
+                print(f"   ⚠ Gemini key check failed (HTTP {r.status_code}): {r.text[:200]}")
+                return False, model
+            avail = []
+            for m in (r.json() or {}).get("models", []):
+                methods = m.get("supportedGenerationMethods") or []
+                name = (m.get("name") or "").replace("models/", "")
+                if name and "generateContent" in methods:
+                    avail.append(name)
+            if not avail:
+                return False, model
+            if model and model in avail:
+                return True, model
+            for pref in ("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash", "gemini-flash-latest", "gemini-1.5-flash"):
+                if pref in avail:
+                    return True, pref
+            for name in avail:
+                if "flash" in name and "gemini" in name:
+                    return True, name
+            return True, avail[0]
+        except Exception as ex:
+            print(f"   ⚠ Gemini key check error: {ex}")
+            return False, model
 
     async def _test_openai_compat(self, base_url: str, api_key: str, model: str):
         is_local = "127.0.0.1" in base_url or "localhost" in base_url
@@ -472,16 +486,16 @@ class LLMPlanner:
             return False
 
     async def _call_gemini(self, user_msg: str):
-        for cand in dict.fromkeys([self.gemini_model, "gemini-2.5-flash", "gemini-2.0-flash"]):
+        for cand in dict.fromkeys([self.gemini_model, "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]):
             r = await self.client.post(
                 f"https://generativelanguage.googleapis.com/v1beta/models/{cand}:generateContent",
                 params={"key": self.gemini_key},
                 json={
                     "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
                     "contents": [{"parts": [{"text": user_msg}]}],
-                    "generationConfig": {"temperature": 0.4, "responseMimeType": "application/json"},
+                    "generationConfig": {"temperature": 0.3, "responseMimeType": "application/json"},
                 },
-                timeout=20.0,
+                timeout=25.0,
             )
             if r.status_code == 200:
                 data = r.json()
