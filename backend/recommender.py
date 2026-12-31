@@ -974,14 +974,14 @@ class Recommender:
                 tasks.append(self.tmdb.recommendations(sid, page=1 + (rnd % 2)))
                 meta.append(("pseed_rec", stitle))
             if plan.get("keywords"):
-                primary_kids = await self.tmdb.keyword_ids(plan["keywords"][0])
+                primary_kids = await self.tmdb.keyword_ids(*plan["keywords"][:2])
                 if primary_kids:
                     extra = f.tmdb_params()
                     if f.exclude_genres:
                         extra["without_genres"] = ",".join(str(GENRE_NAME_TO_ID[g]) for g in f.exclude_genres if g in GENRE_NAME_TO_ID)
                     gids = [GENRE_NAME_TO_ID[g] for g in (f.genres or []) if g in GENRE_NAME_TO_ID][:3]
-                    kw_extra = {**extra, "with_keywords": "|".join(str(x) for x in primary_kids[:2])}
-                    for page in range(1, min(3 * (rnd + 1), 6) + 1):
+                    kw_extra = {**extra, "with_keywords": "|".join(str(x) for x in primary_kids[:4])}
+                    for page in range(1, min(4 * (rnd + 1), 8) + 1):
                         tasks.append(self.tmdb.discover(gids, page=page, min_votes=20, **kw_extra))
                         meta.append(("pkw_primary", None))
                     tasks.append(self.tmdb.discover(gids, page=1, min_votes=20, sort="popularity.desc", **kw_extra))
@@ -1260,10 +1260,9 @@ class Recommender:
             t1 = sorted([c for c in best if c.get("prompt_tier") == 1], key=lambda c: -c["score"])
             t2 = sorted([c for c in best if c.get("prompt_tier") == 2], key=lambda c: -c["score"])
             t3 = sorted([c for c in best if c.get("prompt_tier") == 3], key=lambda c: -c["score"])
-            # Guarantee direct LLM seed titles + primary-keyword topic hits come strictly before indirect recs
+            # Guarantee ONLY genuine theme matches (t1 seeds + t2 primary-keyword topic hits) appear — never pad with unrelated t3 recs
             strong = t1 + t2
-            if len(strong) >= min(n, 6):
-                # Keep t1 strictly prioritized over t2 by lifting t1 scores above t2's max
+            if strong:
                 if t1 and t2:
                     t2_max = max(c["score"] for c in t2)
                     t1_min = min(c["score"] for c in t1)
@@ -1273,8 +1272,8 @@ class Recommender:
                             c["score"] *= lift
                 best = strong
                 prompt_gated = True
-            elif len(strong) + len(t3) >= 3:
-                best = strong + t3
+            elif t3:
+                best = t3
                 prompt_gated = True
         if not all_person_mode and not prompt_gated:
             best = self._mood_gate(best, ctx, n, soft=bool(f.people_active or prompt_plan))

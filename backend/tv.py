@@ -409,12 +409,12 @@ class TVRecommender:
             tasks.append(self.tmdb.tv_recommendations(sid))
             meta.append(("pseed_rec", sname))
         if plan.get("keywords"):
-            primary_kids = await self.tmdb.keyword_ids(plan["keywords"][0])
+            primary_kids = await self.tmdb.keyword_ids(*plan["keywords"][:2])
             if primary_kids:
                 extra = f.tmdb_params(tv=True)
                 gids = list(dict.fromkeys(MOVIE_TO_TV_ID[g] for g in (f.genres or []) if g in MOVIE_TO_TV_ID))[:3]
-                kw_extra = {**extra, "with_keywords": "|".join(str(x) for x in primary_kids[:2]), "without_genres": WG}
-                for page in range(1, min(2 * (rnd + 1), 6) + 1):
+                kw_extra = {**extra, "with_keywords": "|".join(str(x) for x in primary_kids[:4]), "without_genres": WG}
+                for page in range(1, min(3 * (rnd + 1), 8) + 1):
                     tasks.append(self.tmdb.tv_discover(gids, page=page, min_votes=15, **kw_extra))
                     meta.append(("pkw_primary", None))
         if tasks:
@@ -673,7 +673,7 @@ class TVRecommender:
             t2 = sorted([c for c in best if c.get("prompt_tier") == 2], key=lambda c: -c["score"])
             t3 = sorted([c for c in best if c.get("prompt_tier") == 3], key=lambda c: -c["score"])
             strong = t1 + t2
-            if len(strong) >= min(n, 6):
+            if strong:
                 if t1 and t2:
                     t2_max = max(c["score"] for c in t2)
                     t1_min = min(c["score"] for c in t1)
@@ -683,8 +683,8 @@ class TVRecommender:
                             c["score"] *= lift
                 best = strong
                 prompt_gated = True
-            elif len(strong) + len(t3) >= 3:
-                best = strong + t3
+            elif t3:
+                best = t3
                 prompt_gated = True
         if not all_person_mode and not prompt_gated:
             best = Recommender._mood_gate(best, ctx, n, soft=bool(f.people_active or prompt_plan))
