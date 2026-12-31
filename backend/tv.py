@@ -388,7 +388,13 @@ class TVRecommender:
             return []
         out = []
         seed_ids = []
-        searches = await asyncio.gather(*(self.tmdb.tv_search(t) for t in (plan.get("seed_titles") or [])[:16]))
+        parsed_seeds = []
+        for raw_t in (plan.get("seed_titles") or [])[:18]:
+            ym = re.search(r"\((\d{4})\)\s*$", raw_t)
+            s_title = raw_t[:ym.start()].strip() if ym else raw_t.strip()
+            if s_title:
+                parsed_seeds.append(s_title)
+        searches = await asyncio.gather(*(self.tmdb.tv_search(t) for t in parsed_seeds))
         for res in searches:
             if res:
                 r = res[0]
@@ -403,14 +409,14 @@ class TVRecommender:
             tasks.append(self.tmdb.tv_recommendations(sid))
             meta.append(("pseed_rec", sname))
         if plan.get("keywords"):
-            kids = await self.tmdb.keyword_ids(*plan["keywords"][:8])
-            if kids:
+            primary_kids = await self.tmdb.keyword_ids(plan["keywords"][0])
+            if primary_kids:
                 extra = f.tmdb_params(tv=True)
-                gids = list(dict.fromkeys(MOVIE_TO_TV_ID[g] for g in (f.genres or plan.get("genres") or []) if g in MOVIE_TO_TV_ID))[:3]
-                kw_extra = {**extra, "with_keywords": "|".join(str(x) for x in kids), "without_genres": WG}
+                gids = list(dict.fromkeys(MOVIE_TO_TV_ID[g] for g in (f.genres or []) if g in MOVIE_TO_TV_ID))[:3]
+                kw_extra = {**extra, "with_keywords": "|".join(str(x) for x in primary_kids[:2]), "without_genres": WG}
                 for page in range(1, min(2 * (rnd + 1), 6) + 1):
-                    tasks.append(self.tmdb.tv_discover(gids, page=page, min_votes=20, **kw_extra))
-                    meta.append(("pkw", None))
+                    tasks.append(self.tmdb.tv_discover(gids, page=page, min_votes=15, **kw_extra))
+                    meta.append(("pkw_primary", None))
         if tasks:
             results = await asyncio.gather(*tasks)
             for (src, seed), res in zip(meta, results):
@@ -419,8 +425,10 @@ class TVRecommender:
                         continue
                     c = self._cand(r, "discover", seed if src == "pseed_rec" else None)
                     c["prompt_kw"] = True
-                    if src == "pkw" and f.providers:
-                        c["provider_ids"] = list(f.providers)
+                    if src == "pkw_primary":
+                        c["prompt_primary_kw"] = True
+                        if f.providers:
+                            c["provider_ids"] = list(f.providers)
                     out.append(c)
         return out
 
@@ -559,6 +567,7 @@ class TVRecommender:
                     continue
                 if c["tmdb_id"] in pool:
                     pool[c["tmdb_id"]]["prompt_seed"] = pool[c["tmdb_id"]].get("prompt_seed") or c.get("prompt_seed", False)
+                    pool[c["tmdb_id"]]["prompt_primary_kw"] = pool[c["tmdb_id"]].get("prompt_primary_kw") or c.get("prompt_primary_kw", False)
                     pool[c["tmdb_id"]]["prompt_kw"] = pool[c["tmdb_id"]].get("prompt_kw") or c.get("prompt_kw", False)
                 else:
                     pool[c["tmdb_id"]] = c
@@ -660,13 +669,22 @@ class TVRecommender:
         from .recommender import Recommender
         prompt_gated = False
         if prompt_plan and not all_person_mode:
-            p_hits = [c for c in best if c.get("prompt_hit")]
-            if len(p_hits) >= min(n, 8):
-                best = p_hits
+            t1 = sorted([c for c in best if c.get("prompt_tier") == 1], key=lambda c: -c["score"])
+            t2 = sorted([c for c in best if c.get("prompt_tier") == 2], key=lambda c: -c["score"])
+            t3 = sorted([c for c in best if c.get("prompt_tier") == 3], key=lambda c: -c["score"])
+            strong = t1 + t2
+            if len(strong) >= min(n, 6):
+                if t1 and t2:
+                    t2_max = max(c["score"] for c in t2)
+                    t1_min = min(c["score"] for c in t1)
+                    if t1_min <= t2_max:
+                        lift = (t2_max / max(t1_min, 1e-6)) * 1.15
+                        for c in t1:
+                            c["score"] *= lift
+                best = strong
                 prompt_gated = True
-            elif len(p_hits) >= 3:
-                hit_ids = {c["tmdb_id"] for c in p_hits}
-                best = p_hits + [c for c in best if c["tmdb_id"] not in hit_ids]
+            elif len(strong) + len(t3) >= 3:
+                best = strong + t3
                 prompt_gated = True
         if not all_person_mode and not prompt_gated:
             best = Recommender._mood_gate(best, ctx, n, soft=bool(f.people_active or prompt_plan))
@@ -847,21 +865,30 @@ class TVRecommender:
                 pgenres = set(pplan.get("genres") or [])
                 kw_hit = bool(c.get("prompt_kw")) or (bool(pkws) and any(str(k).lower() in pkws for k in (c.get("kw") or [])))
                 if c.get("prompt_seed"):
-                    final *= 4.8
+                    final *= 5.0
+                    c["prompt_tier"] = 1
+                    c["prompt_hit"] = True
+                    reasons.insert(0, ("prompt_match", pplan["reason_label"]))
+                elif c.get("prompt_primary_kw"):
+                    final *= 2.4
+                    c["prompt_tier"] = 2
                     c["prompt_hit"] = True
                     reasons.insert(0, ("prompt_match", pplan["reason_label"]))
                 elif kw_hit:
                     genre_ok = (not pgenres) or bool(set(c["genres"]) & pgenres)
-                    final *= 1.85 if genre_ok else 0.75
+                    final *= 1.55 if genre_ok else 0.70
+                    c["prompt_tier"] = 3 if genre_ok else 4
                     c["prompt_hit"] = genre_ok
                     if genre_ok:
                         reasons.insert(0, ("prompt_match", pplan["reason_label"]))
                 elif sim_prompt_raw[k] >= 0.16 and ((not pgenres) or bool(set(c["genres"]) & pgenres)):
-                    final *= 1.0 + 0.55 * sim_prompt[k]
+                    final *= 1.0 + 0.50 * sim_prompt[k]
+                    c["prompt_tier"] = 3
                     c["prompt_hit"] = True
                     reasons.insert(0, ("prompt_match", pplan["reason_label"]))
                 else:
-                    final *= 0.38
+                    final *= 0.35
+                    c["prompt_tier"] = 4
                     c["prompt_hit"] = False
             if ctx.get("rewatch_fallback") and c["tmdb_id"] in um["watched"]:
                 reasons.append(("rewatch_pick", None))

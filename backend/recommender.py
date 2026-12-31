@@ -4,6 +4,7 @@ with live data (TMDB, IMDb dataset, Letterboxd profile).
 """
 import asyncio
 import math
+import re
 from collections import Counter
 
 import numpy as np
@@ -791,21 +792,30 @@ class Recommender:
                 pgenres = set(pplan.get("genres") or [])
                 kw_hit = bool(c.get("prompt_kw")) or (bool(pkws) and any(str(k).lower() in pkws for k in (c.get("kw") or [])))
                 if c.get("prompt_seed"):
-                    final *= 4.8
+                    final *= 5.0
+                    c["prompt_tier"] = 1
+                    c["prompt_hit"] = True
+                    reasons.insert(0, ("prompt_match", pplan["reason_label"]))
+                elif c.get("prompt_primary_kw"):
+                    final *= 2.4
+                    c["prompt_tier"] = 2
                     c["prompt_hit"] = True
                     reasons.insert(0, ("prompt_match", pplan["reason_label"]))
                 elif kw_hit:
                     genre_ok = (not pgenres) or bool(set(c["genres"]) & pgenres)
-                    final *= 1.85 if genre_ok else 0.75
+                    final *= 1.55 if genre_ok else 0.70
+                    c["prompt_tier"] = 3 if genre_ok else 4
                     c["prompt_hit"] = genre_ok
                     if genre_ok:
                         reasons.insert(0, ("prompt_match", pplan["reason_label"]))
                 elif sim_prompt_raw[k] >= 0.16 and ((not pgenres) or bool(set(c["genres"]) & pgenres)):
-                    final *= 1.0 + 0.55 * sim_prompt[k]
+                    final *= 1.0 + 0.50 * sim_prompt[k]
+                    c["prompt_tier"] = 3
                     c["prompt_hit"] = True
                     reasons.insert(0, ("prompt_match", pplan["reason_label"]))
                 else:
-                    final *= 0.38
+                    final *= 0.35
+                    c["prompt_tier"] = 4
                     c["prompt_hit"] = False
             if ctx.get("rewatch_fallback") and c["tmdb_id"] in um.watched:
                 reasons.append(("rewatch_pick", None))
@@ -938,9 +948,16 @@ class Recommender:
         out = []
         seed_ids = []
         if self.tmdb.available:
-            # 1) Resolve LLM-suggested seed titles on TMDB (up to 16 so watched profiles still have plenty left)
-            searches = await asyncio.gather(*(self.tmdb.search(t) for t in (plan.get("seed_titles") or [])[:16]))
-            for res in searches:
+            # 1) Resolve LLM-suggested seed titles on TMDB (parse optional "(YYYY)" so e.g. "Hustle (2022)" never matches "Kung Fu Hustle"!)
+            parsed_seeds = []
+            for raw_t in (plan.get("seed_titles") or [])[:18]:
+                ym = re.search(r"\((\d{4})\)\s*$", raw_t)
+                s_yr = int(ym.group(1)) if ym else None
+                s_title = raw_t[:ym.start()].strip() if ym else raw_t.strip()
+                if s_title:
+                    parsed_seeds.append((s_title, s_yr))
+            searches = await asyncio.gather(*(self.tmdb.search(t, year=yr) for t, yr in parsed_seeds))
+            for (s_title, s_yr), res in zip(parsed_seeds, searches):
                 if res:
                     r = res[0]
                     if r.get("adult"):
@@ -949,24 +966,24 @@ class Recommender:
                     c["prompt_seed"] = True
                     out.append(c)
                     seed_ids.append((r["id"], r.get("title")))
-            # 2) Expand candidate pool via TMDB recommendations of top seed titles + focused prompt keywords
+            # 2) Expand candidate pool via PRIMARY TMDB keyword (most specific) + seed recommendations
             tasks, meta = [], []
-            for sid, stitle in seed_ids[:6]:
+            for sid, stitle in seed_ids[:5]:
                 tasks.append(self.tmdb.recommendations(sid, page=1 + (rnd % 2)))
                 meta.append(("pseed_rec", stitle))
             if plan.get("keywords"):
-                kids = await self.tmdb.keyword_ids(*plan["keywords"][:4])
-                if kids:
+                primary_kids = await self.tmdb.keyword_ids(plan["keywords"][0])
+                if primary_kids:
                     extra = f.tmdb_params()
                     if f.exclude_genres:
                         extra["without_genres"] = ",".join(str(GENRE_NAME_TO_ID[g]) for g in f.exclude_genres if g in GENRE_NAME_TO_ID)
-                    gids = [GENRE_NAME_TO_ID[g] for g in (f.genres or plan.get("genres") or []) if g in GENRE_NAME_TO_ID][:3]
-                    kw_extra = {**extra, "with_keywords": "|".join(str(x) for x in kids)}
-                    for page in range(1, min(3 * (rnd + 1), 8) + 1):
-                        tasks.append(self.tmdb.discover(gids, page=page, min_votes=25, **kw_extra))
-                        meta.append(("pkw", None))
-                    tasks.append(self.tmdb.discover(gids, page=1, min_votes=25, sort="popularity.desc", **kw_extra))
-                    meta.append(("pkw", None))
+                    gids = [GENRE_NAME_TO_ID[g] for g in (f.genres or []) if g in GENRE_NAME_TO_ID][:3]
+                    kw_extra = {**extra, "with_keywords": "|".join(str(x) for x in primary_kids[:2])}
+                    for page in range(1, min(3 * (rnd + 1), 6) + 1):
+                        tasks.append(self.tmdb.discover(gids, page=page, min_votes=20, **kw_extra))
+                        meta.append(("pkw_primary", None))
+                    tasks.append(self.tmdb.discover(gids, page=1, min_votes=20, sort="popularity.desc", **kw_extra))
+                    meta.append(("pkw_primary", None))
             if tasks:
                 results = await asyncio.gather(*tasks)
                 for (src, seed), res in zip(meta, results):
@@ -974,7 +991,8 @@ class Recommender:
                         if r.get("adult"):
                             continue
                         c = self._cand_from_tmdb(r, "discover", seed if src == "pseed_rec" else None)
-                        if src == "pkw":
+                        if src == "pkw_primary":
+                            c["prompt_primary_kw"] = True
                             c["prompt_kw"] = True
                             c["filter_ok"] = True
                             if f.providers:
@@ -1150,6 +1168,7 @@ class Recommender:
                 pool[c["tmdb_id"]]["seeds"] += c["seeds"]
                 pool[c["tmdb_id"]]["mood_kw"] = pool[c["tmdb_id"]].get("mood_kw") or c.get("mood_kw", False)
                 pool[c["tmdb_id"]]["prompt_seed"] = pool[c["tmdb_id"]].get("prompt_seed") or c.get("prompt_seed", False)
+                pool[c["tmdb_id"]]["prompt_primary_kw"] = pool[c["tmdb_id"]].get("prompt_primary_kw") or c.get("prompt_primary_kw", False)
                 pool[c["tmdb_id"]]["prompt_kw"] = pool[c["tmdb_id"]].get("prompt_kw") or c.get("prompt_kw", False)
                 if c.get("filter_ok"):
                     pool[c["tmdb_id"]]["filter_ok"] = True
@@ -1236,13 +1255,24 @@ class Recommender:
             best = [c for c in best if (self.effective_rating(c) or c["vote_average"] or 0) >= f.min_rating]
         prompt_gated = False
         if prompt_plan and not all_person_mode:
-            p_hits = [c for c in best if c.get("prompt_hit")]
-            if len(p_hits) >= min(n, 8):
-                best = p_hits
+            t1 = sorted([c for c in best if c.get("prompt_tier") == 1], key=lambda c: -c["score"])
+            t2 = sorted([c for c in best if c.get("prompt_tier") == 2], key=lambda c: -c["score"])
+            t3 = sorted([c for c in best if c.get("prompt_tier") == 3], key=lambda c: -c["score"])
+            # Guarantee direct LLM seed titles + primary-keyword topic hits come strictly before indirect recs
+            strong = t1 + t2
+            if len(strong) >= min(n, 6):
+                # Keep t1 strictly prioritized over t2 by lifting t1 scores above t2's max
+                if t1 and t2:
+                    t2_max = max(c["score"] for c in t2)
+                    t1_min = min(c["score"] for c in t1)
+                    if t1_min <= t2_max:
+                        lift = (t2_max / max(t1_min, 1e-6)) * 1.15
+                        for c in t1:
+                            c["score"] *= lift
+                best = strong
                 prompt_gated = True
-            elif len(p_hits) >= 3:
-                hit_ids = {c["tmdb_id"] for c in p_hits}
-                best = p_hits + [c for c in best if c["tmdb_id"] not in hit_ids]
+            elif len(strong) + len(t3) >= 3:
+                best = strong + t3
                 prompt_gated = True
         if not all_person_mode and not prompt_gated:
             best = self._mood_gate(best, ctx, n, soft=bool(f.people_active or prompt_plan))
