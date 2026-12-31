@@ -388,7 +388,7 @@ class TVRecommender:
             return []
         out = []
         seed_ids = []
-        searches = await asyncio.gather(*(self.tmdb.tv_search(t) for t in (plan.get("seed_titles") or [])[:10]))
+        searches = await asyncio.gather(*(self.tmdb.tv_search(t) for t in (plan.get("seed_titles") or [])[:16]))
         for res in searches:
             if res:
                 r = res[0]
@@ -844,21 +844,24 @@ class TVRecommender:
                 reasons.insert(0, ("picked_director", ", ".join(c["picked_directors"][:2])))
             if pplan:
                 pkws = set(pplan.get("keywords") or [])
+                pgenres = set(pplan.get("genres") or [])
                 kw_hit = bool(c.get("prompt_kw")) or (bool(pkws) and any(str(k).lower() in pkws for k in (c.get("kw") or [])))
                 if c.get("prompt_seed"):
-                    final *= 4.2
+                    final *= 4.8
                     c["prompt_hit"] = True
                     reasons.insert(0, ("prompt_match", pplan["reason_label"]))
                 elif kw_hit:
-                    final *= 1.8
-                    c["prompt_hit"] = True
-                    reasons.insert(0, ("prompt_match", pplan["reason_label"]))
-                elif sim_prompt_raw[k] >= 0.14:
+                    genre_ok = (not pgenres) or bool(set(c["genres"]) & pgenres)
+                    final *= 1.85 if genre_ok else 0.75
+                    c["prompt_hit"] = genre_ok
+                    if genre_ok:
+                        reasons.insert(0, ("prompt_match", pplan["reason_label"]))
+                elif sim_prompt_raw[k] >= 0.16 and ((not pgenres) or bool(set(c["genres"]) & pgenres)):
                     final *= 1.0 + 0.55 * sim_prompt[k]
                     c["prompt_hit"] = True
                     reasons.insert(0, ("prompt_match", pplan["reason_label"]))
                 else:
-                    final *= 0.42
+                    final *= 0.38
                     c["prompt_hit"] = False
             if ctx.get("rewatch_fallback") and c["tmdb_id"] in um["watched"]:
                 reasons.append(("rewatch_pick", None))

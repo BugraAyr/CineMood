@@ -38,13 +38,13 @@
 
 | Kategori | Neler Sunuyor? |
 |---|---|
-| ✨ **Serbest Metin AI İstek Kutusu (LLM)** | *"Yılbaşı gecesi karlı havada sıcak filmler"*, *"Interstellar gibi ama 2 saatten kısa"* gibi doğal dil isteklerini anlar. **Google Gemini API**, bilgisayarındaki **yerel Ollama / LM Studio** modelleri, **OpenAI**, **Groq** ya da anahtarsız yerleşik akıllı mod ile çalışır. |
+| ✨ **Serbest Metin AI İstek Kutusu (LLM)** | *"Yılbaşı gecesi karlı havada sıcak filmler"*, *"Ocean's Eleven gibi soygun filmleri"* veya *"Interstellar gibi ama 2 saatten kısa"* gibi doğal dil isteklerini anlar. **Google Gemini API** (`gemini-flash-lite-latest`), bilgisayarındaki **LM Studio / Ollama** yerel modelleri, **OpenAI**, **Groq** ya da anahtarsız yerleşik akıllı mod ile çalışır; arayüzdeki **⚙ AI Ayarları** panelinden tek tıkla bağlanır. |
 | 🎭 **24 Ruh Hâli & İzleme Tarzı** | Komik, **Kara Mizah**, İyi Hisset, **Sıcak & Samimi**, Rahat, Romantik, Duygusal, **Ağlamak İçin**, Nostaljik, **İlham & Başarı**, Düşündürücü, **Beyin Yakan**, Gizem & Sürpriz, **Psikolojik Gerilim**, **Suç & Soygun**, Gerilim & İntikam, Aksiyon & Macera, **Hayatta Kalma**, **Bilim Kurgu & Uzay**, **Fantastik Evren**, **Gerçek Hikâye**, **Destansı & Savaş**, Korku, Fark Etmez — üstelik **"Moduma eşlik et"** veya **"Modumu değiştir"** seçimiyle. |
 | 🌦️ **Canlı Bağlam Farkındalığı** | Günün dilimi, hafta içi/sonu, mevsim, **anlık hava durumu** (Open-Meteo, konum veya şehir), cihaz türü *(telefon / tablet / bilgisayar / TV)* ve eşlikçi *(tek / partner / arkadaş / aile)*. |
-| 🎞️ **Letterboxd & Dizi Profili** | Letterboxd kullanıcı adıyla hızlı bağlantı (resmi RSS) + tam geçmiş & watchlist için **ZIP/CSV dışa aktarım** yükleme. Diziler için CSV yükleme veya uygulama içi puanlama & izleme listesi. |
+| 🎞️ **Otomatik Letterboxd & Dizi Profili** | Letterboxd kullanıcı adıyla hızlı bağlantı (resmi RSS), **açılışta otomatik senkronizasyon** + ana sayfada tek tıkla **`↻ Yenile`** butonu ve tam geçmiş & watchlist için **ZIP/CSV dışa aktarım** yükleme. Diziler için CSV yükleme veya uygulama içi puanlama & izleme listesi. |
 | 💑 **Birlikte İzle (Watch Together)** | İki farklı Letterboxd profilini birleştirerek ikinizin de izlemediği, ortak zevkinize uyan filmleri öne çıkarır. |
 | 💎 **Keşif Modu & "Farklı Öner"** | *Popüler*, *Dengeli* veya *Gizli Hazineler* modu; sağ alttaki **Farklı öner** butonu gösterilenleri dışlayarak her tıkta taze bir karışım sunar. |
-| 📺 **Platform, Oyuncu & Yönetmen Filtreleri** | **İzlemek istediğin oyuncuları veya yönetmeni** seçme *(birlikte/ayrı moduyla)* + Netflix, Prime Video, Disney+, HBO Max, tabii, TOD, Exxen, GAİN, TV+, BluTV… + süre (kısa film dahil), tür dahil/hariç, ülke, yıl aralığı, minimum puan ve **"Sadece watchlist'imden öner"**. |
+| 📺 **Platform, Oyuncu & Yönetmen Filtreleri** | **İzlemek istediğin oyuncuları veya yönetmeni** seçme *(✨ Bana özel öner veya 🎞️ Tüm filmleri/dizileri filmografi modu + 4'lü sıralama)* + Netflix, Prime Video, Disney+, HBO Max, tabii, TOD, Exxen, GAİN, TV+, BluTV… + süre (kısa film dahil), tür dahil/hariç, ülke, yıl aralığı, minimum puan ve **"Sadece watchlist'imden öner"**. |
 | 🎬 **Zengin Detay Ekranı** | YouTube fragmanı, oyuncular, yönetmen, konu, TMDB / IMDb / MovieLens *(+ opsiyonel Rotten Tomatoes & Metacritic)* puanları, **nereden izlenir** (JustWatch), sezon/bölüm takibi. |
 | 💡 **Açıklanabilir Öneriler** | Her öneri neden seçildiğini anlatır: *"Blade Runner'ı sevdiğin için"*, *"Sevdiğin yönetmen"*, *"Watchlist'inde"*, *"Yağmurlu güne yakışır"*, *"Gizli hazine"*… |
 | 📊 **Kişisel İstatistikler** | İzleme geçmişi, puan dağılımı, en çok izlenen ve en yüksek puan verilen türler, dönem grafikleri. |
@@ -115,9 +115,10 @@ Bu repo **hiçbir kişisel API anahtarı içermez**; herkes kendi ücretsiz TMDB
 | Değişken | Zorunlu | Açıklama |
 |---|---|---|
 | `TMDB_API_KEY` | ✅ Önerilen | Ücretsiz TMDB v3 API anahtarı |
-| `LLM_PROVIDER` | ➖ Opsiyonel | Doğal dil arama için LLM sağlayıcısı: `gemini`, `ollama`, `openai`, `groq` *(arayüzdeki ⚙ panelinden de ayarlanır)* |
-| `GEMINI_API_KEY` | ➖ Opsiyonel | Ücretsiz Google Gemini API anahtarı ([aistudio.google.com/apikey](https://aistudio.google.com/apikey)) |
+| `LLM_PROVIDER` | ➖ Opsiyonel | Doğal dil arama sağlayıcısı: `gemini`, `ollama`, `openai` *(LM Studio dâhil)*, `groq` *(arayüzdeki ⚙ panelinden de ayarlanır)* |
+| `GEMINI_API_KEY` / `GEMINI_MODEL` | ➖ Opsiyonel | Ücretsiz Google Gemini API anahtarı ([aistudio.google.com/apikey](https://aistudio.google.com/apikey) · varsayılan `gemini-flash-lite-latest`) |
 | `OLLAMA_MODEL` / `OLLAMA_URL` | ➖ Opsiyonel | Yerel Ollama modeli (örn. `llama3.2`, `qwen2.5:7b` · varsayılan `http://127.0.0.1:11434`) |
+| `OPENAI_BASE_URL` / `OPENAI_MODEL` | ➖ Opsiyonel | OpenAI veya yerel **LM Studio** (`http://127.0.0.1:1234/v1`) sunucusu |
 | `OMDB_API_KEY` | ➖ Opsiyonel | Rotten Tomatoes & Metacritic puanları ([omdbapi.com](https://www.omdbapi.com/apikey.aspx)) |
 | `DEFAULT_REGION` | ➖ Opsiyonel | "Nereden izlenir" bölgesi (varsayılan `TR`) |
 | `DOWNLOAD_IMDB_RATINGS` | ➖ Opsiyonel | Resmi IMDb puan veri setini otomatik indirir (`1` / `0`) |

@@ -788,21 +788,24 @@ class Recommender:
                 reasons.insert(0, ("picked_director", ", ".join(c["picked_directors"][:2])))
             if pplan:
                 pkws = set(pplan.get("keywords") or [])
+                pgenres = set(pplan.get("genres") or [])
                 kw_hit = bool(c.get("prompt_kw")) or (bool(pkws) and any(str(k).lower() in pkws for k in (c.get("kw") or [])))
                 if c.get("prompt_seed"):
-                    final *= 4.2
+                    final *= 4.8
                     c["prompt_hit"] = True
                     reasons.insert(0, ("prompt_match", pplan["reason_label"]))
                 elif kw_hit:
-                    final *= 1.8
-                    c["prompt_hit"] = True
-                    reasons.insert(0, ("prompt_match", pplan["reason_label"]))
-                elif sim_prompt_raw[k] >= 0.14:
+                    genre_ok = (not pgenres) or bool(set(c["genres"]) & pgenres)
+                    final *= 1.85 if genre_ok else 0.75
+                    c["prompt_hit"] = genre_ok
+                    if genre_ok:
+                        reasons.insert(0, ("prompt_match", pplan["reason_label"]))
+                elif sim_prompt_raw[k] >= 0.16 and ((not pgenres) or bool(set(c["genres"]) & pgenres)):
                     final *= 1.0 + 0.55 * sim_prompt[k]
                     c["prompt_hit"] = True
                     reasons.insert(0, ("prompt_match", pplan["reason_label"]))
                 else:
-                    final *= 0.42
+                    final *= 0.38
                     c["prompt_hit"] = False
             if ctx.get("rewatch_fallback") and c["tmdb_id"] in um.watched:
                 reasons.append(("rewatch_pick", None))
@@ -935,8 +938,8 @@ class Recommender:
         out = []
         seed_ids = []
         if self.tmdb.available:
-            # 1) Resolve LLM-suggested seed titles on TMDB
-            searches = await asyncio.gather(*(self.tmdb.search(t) for t in (plan.get("seed_titles") or [])[:10]))
+            # 1) Resolve LLM-suggested seed titles on TMDB (up to 16 so watched profiles still have plenty left)
+            searches = await asyncio.gather(*(self.tmdb.search(t) for t in (plan.get("seed_titles") or [])[:16]))
             for res in searches:
                 if res:
                     r = res[0]
@@ -946,13 +949,13 @@ class Recommender:
                     c["prompt_seed"] = True
                     out.append(c)
                     seed_ids.append((r["id"], r.get("title")))
-            # 2) Expand candidate pool via TMDB recommendations of top seed titles + prompt keywords
+            # 2) Expand candidate pool via TMDB recommendations of top seed titles + focused prompt keywords
             tasks, meta = [], []
-            for sid, stitle in seed_ids[:5]:
+            for sid, stitle in seed_ids[:6]:
                 tasks.append(self.tmdb.recommendations(sid, page=1 + (rnd % 2)))
                 meta.append(("pseed_rec", stitle))
             if plan.get("keywords"):
-                kids = await self.tmdb.keyword_ids(*plan["keywords"][:8])
+                kids = await self.tmdb.keyword_ids(*plan["keywords"][:4])
                 if kids:
                     extra = f.tmdb_params()
                     if f.exclude_genres:
