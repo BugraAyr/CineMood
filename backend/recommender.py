@@ -974,7 +974,11 @@ class Recommender:
                 tasks.append(self.tmdb.recommendations(sid, page=1 + (rnd % 2)))
                 meta.append(("pseed_rec", stitle))
             if plan.get("keywords"):
-                primary_kids = await self.tmdb.keyword_ids(*plan["keywords"][:2])
+                # Keep only specific topic keywords (skip decade/era words like '1990s' already handled by year_from/year_to)
+                topic_kws = [k for k in plan["keywords"][:2] if not re.match(r"^(?:19|20)?\d0s$|^nostalgia$|^sports$|^drama$|^comedy$", k)]
+                if not topic_kws:
+                    topic_kws = plan["keywords"][:1]
+                primary_kids = await self.tmdb.keyword_ids(*topic_kws)
                 if primary_kids:
                     extra = f.tmdb_params()
                     if f.exclude_genres:
@@ -1154,9 +1158,10 @@ class Recommender:
                         c[lk] = pinfo[lk]
                 ext_cands.append(c)
         else:
-            ext_cands = await self._external_candidates(um, ctx, lang, f, rnd)
             if prompt_plan and not f.only_watchlist:
-                ext_cands = (await self._prompt_candidates(prompt_plan, f, rnd)) + ext_cands
+                ext_cands = await self._prompt_candidates(prompt_plan, f, rnd)
+            else:
+                ext_cands = await self._external_candidates(um, ctx, lang, f, rnd)
         for c in ext_cands:
             if c["tmdb_id"] in excl or not f.check(c):
                 continue
@@ -1212,7 +1217,7 @@ class Recommender:
             unverified = sorted([c for c in cands if c.get("provider_ids") is None and not c.get("filter_ok")], key=lambda c: -c["score"])
             best = verified[:200] + unverified[:max(50, 250 - min(len(verified), 200))]
         else:
-            cap_best = 250 if (f.countries or f.people_active) else 120
+            cap_best = 260 if (f.countries or f.people_active or f.runtime_mode != "any" or f.min_rating or prompt_plan) else 180
             best = sorted(cands, key=lambda c: -c["score"])[:cap_best]
         strict_detail_needed = bool(f.countries or f.providers or f.runtime_mode != "any")
         need = [c for c in best if c["runtime"] is None or c["imdb_id"] is None or (f.countries and not c.get("countries"))
@@ -1235,7 +1240,7 @@ class Recommender:
                     kws = [k["name"] for k in (d.get("keywords") or {}).get("keywords", [])]
                     if kws:
                         c["kw"] = kws
-        if self.tmdb.available and um.has_profile and not f.directors:
+        if self.tmdb.available and um.has_profile and not f.directors and not prompt_plan:
             # favourite directors: credits of the strongest candidates vs. directors of the films you rated highest
             await self._user_directors(um)
             if um.directors:

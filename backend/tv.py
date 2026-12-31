@@ -630,7 +630,7 @@ class TVRecommender:
             return res_e
         ctx["dislike"] = None if all_person_mode else await self._dislike_vector(disliked)
         self._score(cands, um, ctx)
-        cap_tv = 180 if f.people_active else (120 if (f.providers or f.countries) else 70)
+        cap_tv = 180 if (f.people_active or f.providers or f.countries or prompt_plan) else 120
         best = sorted(cands, key=lambda c: -c["score"])[:cap_tv]
         strict_tv_detail = bool(f.countries or f.providers or f.runtime_mode != "any")
         light_targets = best[:24] if (all_person_mode and not strict_tv_detail and len(best) > 24) else best

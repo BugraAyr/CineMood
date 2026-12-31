@@ -915,7 +915,7 @@
       const payloadFilters = { ...S.filters, actors: fActors.map(p => p.id), directors: fDirectors.map(p => p.id),
         people_mode: S.filters.people_mode || "any", person_scope: S.filters.person_scope || "recommend",
         person_sort: S.filters.person_sort || "score", person_names: personNames };
-      const reqN = isAllWorks ? 160 : (hasPeople ? 60 : 19);
+      const reqN = isAllWorks ? 160 : (hasPeople ? 60 : 37);
       const exclList = isAllWorks ? [...(extraExclude || [])] : [...S.hidden, ...(extraExclude || [])];
       const common = { ...payloadFilters, ...w, discovery: S.discovery, seed: S.seed, round: S._round || 0, disliked: (S.hidden || []).slice(-40),
         recent: hasPeople ? [] : store.get(recentKey, []).slice(-80), mood: S.mood, strategy: S.strategy, device: S.device, companion: S.companion, ...n, n: reqN,
