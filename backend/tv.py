@@ -447,7 +447,7 @@ class TVRecommender:
                     f.exclude_genres = [g for g in prompt_plan["exclude_genres"] if g not in (f.genres or [])]
         all_person_mode = bool(f.people_active and f.person_scope == "all")
         um = self.build_user(profile_id)
-        req_mood = prompt_plan["mood"] if prompt_plan else mood
+        req_mood = prompt_plan["mood"] if (prompt_plan and not prompt_plan.get("seed_titles")) else ("normal" if prompt_plan else mood)
         eff_req_mood = req_mood if (not all_person_mode or f.person_sort == "score") else "normal"
         ctx = self.e.context.build(eff_req_mood, strategy, device, companion, hour, weekday, month, weather)
         ctx["discovery"], ctx["seed"], ctx["only_watchlist"] = discovery, (None if all_person_mode else seed), f.only_watchlist
@@ -658,14 +658,17 @@ class TVRecommender:
             return res_e
         self._score(best, um, ctx)
         from .recommender import Recommender
+        prompt_gated = False
         if prompt_plan and not all_person_mode:
             p_hits = [c for c in best if c.get("prompt_hit")]
             if len(p_hits) >= min(n, 8):
                 best = p_hits
+                prompt_gated = True
             elif len(p_hits) >= 3:
                 hit_ids = {c["tmdb_id"] for c in p_hits}
                 best = p_hits + [c for c in best if c["tmdb_id"] not in hit_ids]
-        if not all_person_mode:
+                prompt_gated = True
+        if not all_person_mode and not prompt_gated:
             best = Recommender._mood_gate(best, ctx, n, soft=bool(f.people_active or prompt_plan))
         if not f.only_watchlist and not f.people_active:
             best = Recommender._cap_watchlist(best, n, lambda c: "watchlist" in c["sources"])

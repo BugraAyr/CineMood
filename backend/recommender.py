@@ -1018,8 +1018,8 @@ class Recommender:
                     f.exclude_genres = [g for g in prompt_plan["exclude_genres"] if g not in (f.genres or [])]
         all_person_mode = bool(f.people_active and f.person_scope == "all")
         um = self.build_group([profile_id, partner_id]) if partner_id else self.build_user(profile_id, ml_user_id)
-        # When a free-text prompt is active, its intent overrides the mood card
-        req_mood = prompt_plan["mood"] if prompt_plan else mood
+        # When a free-text prompt is active, let the prompt's seeds/keywords drive ranking without mood_gate fighting them
+        req_mood = prompt_plan["mood"] if (prompt_plan and not prompt_plan.get("seed_titles")) else ("normal" if prompt_plan else mood)
         eff_req_mood = req_mood if (not all_person_mode or f.person_sort == "score") else "normal"
         ctx = e.context.build(eff_req_mood, strategy, device, companion, hour, weekday, month, weather)
         ctx["discovery"], ctx["seed"], ctx["only_watchlist"] = discovery, (None if all_person_mode else seed), f.only_watchlist
@@ -1231,14 +1231,17 @@ class Recommender:
             best = floored if (floored or not f.people_active) else best
         if f.min_rating:
             best = [c for c in best if (self.effective_rating(c) or c["vote_average"] or 0) >= f.min_rating]
+        prompt_gated = False
         if prompt_plan and not all_person_mode:
             p_hits = [c for c in best if c.get("prompt_hit")]
             if len(p_hits) >= min(n, 8):
                 best = p_hits
+                prompt_gated = True
             elif len(p_hits) >= 3:
                 hit_ids = {c["tmdb_id"] for c in p_hits}
                 best = p_hits + [c for c in best if c["tmdb_id"] not in hit_ids]
-        if not all_person_mode:
+                prompt_gated = True
+        if not all_person_mode and not prompt_gated:
             best = self._mood_gate(best, ctx, n, soft=bool(f.people_active or prompt_plan))
         if not f.only_watchlist and not f.people_active:
             best = self._cap_watchlist(best, n, lambda c: c["tmdb_id"] in um.watchlist or "watchlist" in c["sources"])

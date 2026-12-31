@@ -44,7 +44,9 @@ Return ONLY valid JSON matching this exact schema (no markdown fences, no commen
 }
 
 Rules:
-- Be faithful to the exact scenario (e.g. New Year's Eve -> include New Year's / winter holiday classics & cozy snowy dramas; 'like Interstellar but shorter' -> sci-fi loneliness + max_runtime 120).
+- NEVER translate or literally interpret proper movie/TV titles (e.g. "Ocean's Eleven" is a Las Vegas casino heist movie, NOT about the ocean/sea!). Keep proper titles verbatim in summary, seed_titles, and reason_label.
+- If the user asks for titles similar to a specific film/show (e.g. "similar to Ocean's Eleven"), put that title AND 6-8 iconic genre peers (e.g. "The Italian Job", "Now You See Me", "Logan Lucky", "Inside Man", "The Sting", "Baby Driver") in seed_titles and focused genre keywords (e.g. "heist", "con artist", "casino", "robbery") in keywords.
+- Be faithful to the exact scenario (e.g. New Year's Eve -> winter holiday classics & cozy snowy dramas; 'like Interstellar but shorter' -> sci-fi space + max_runtime 120).
 - Only set year_from, year_to, countries, or max_runtime if the user explicitly implied them (e.g. '90lar' -> 1990..1999, '2 saatten kısa' -> max_runtime 120). Otherwise leave null / [].
 - For TV requests (media=tv), provide TV series in seed_titles; for movie requests (media=movie), provide movies.
 """
@@ -314,7 +316,8 @@ class LLMPlanner:
         if p == "ollama" and self.ollama_model:
             return {"configured": True, "provider": "ollama", "model": self.ollama_model, "url": self.ollama_url}
         if p == "openai" and self.openai_key:
-            return {"configured": True, "provider": "openai", "model": self.openai_model}
+            is_local = "127.0.0.1" in (self.openai_base or "") or "localhost" in (self.openai_base or "")
+            return {"configured": True, "provider": "openai", "label": "LM Studio" if is_local else "OpenAI", "model": self.openai_model}
         if p == "groq" and self.groq_key:
             return {"configured": True, "provider": "groq", "model": self.groq_model}
         # fallback auto-check
@@ -325,7 +328,8 @@ class LLMPlanner:
         if self.groq_key:
             return {"configured": True, "provider": "groq", "model": self.groq_model}
         if self.openai_key:
-            return {"configured": True, "provider": "openai", "model": self.openai_model}
+            is_local = "127.0.0.1" in (self.openai_base or "") or "localhost" in (self.openai_base or "")
+            return {"configured": True, "provider": "openai", "label": "LM Studio" if is_local else "OpenAI", "model": self.openai_model}
         return {"configured": False, "provider": None, "model": None}
 
     async def list_local_models(self):
@@ -509,7 +513,7 @@ class LLMPlanner:
         is_local = "127.0.0.1" in base_url or "localhost" in base_url
         payload = {
             "model": model,
-            "temperature": 0.35,
+            "temperature": 0.15 if is_local else 0.35,
             "messages": [
                 {"role": "system", "content": SYSTEM_PROMPT + (" /no_think" if is_local else "")},
                 {"role": "user", "content": user_msg},
@@ -566,7 +570,8 @@ class LLMPlanner:
         parsed = _extract_json(text) if text else None
         if not parsed:
             return heuristic_plan(prompt, media=media, lang=lang)
-        plan = _sanitize_plan(parsed, prompt, lang, source=f"{prov}:{mdl}")
+        src_tag = "lmstudio" if (prov == "openai" and ("127.0.0.1" in (self.openai_base or "") or "localhost" in (self.openai_base or ""))) else prov
+        plan = _sanitize_plan(parsed, prompt, lang, source=f"{src_tag}:{mdl}")
         self._mem[ckey] = plan
         try:
             cfile.write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")

@@ -316,9 +316,9 @@
     const t = T();
     const llm = S.health?.llm || {};
     const canSetup = S.health?.can_setup_llm !== false;
-    const provLabel = t.ai_source_labels?.[llm.provider] || llm.provider || "";
+    const provLabel = llm.label || t.ai_source_labels?.[llm.provider] || llm.provider || "";
     const statusText = llm.configured
-      ? `${llm.provider === "ollama" ? "🖥️" : "🤖"} ${provLabel}${llm.model ? " · " + llm.model : ""}`
+      ? `${(llm.provider === "ollama" || llm.label === "LM Studio") ? "🖥️" : "🤖"} ${provLabel}${llm.model ? " · " + llm.model : ""}`
       : `⚡ ${t.ai_status_fallback}`;
     const examples = tv ? t.ai_examples_tv : t.ai_examples;
     const curProv = S.llmProviderDraft || llm.provider || "gemini";
