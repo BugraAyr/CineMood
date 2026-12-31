@@ -846,11 +846,11 @@ class TVRecommender:
                 pkws = set(pplan.get("keywords") or [])
                 kw_hit = bool(c.get("prompt_kw")) or (bool(pkws) and any(str(k).lower() in pkws for k in (c.get("kw") or [])))
                 if c.get("prompt_seed"):
-                    final *= 3.0
+                    final *= 4.2
                     c["prompt_hit"] = True
                     reasons.insert(0, ("prompt_match", pplan["reason_label"]))
                 elif kw_hit:
-                    final *= 2.1
+                    final *= 1.8
                     c["prompt_hit"] = True
                     reasons.insert(0, ("prompt_match", pplan["reason_label"]))
                 elif sim_prompt_raw[k] >= 0.14:

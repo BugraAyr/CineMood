@@ -28,27 +28,27 @@ VALID_MOODS = set(MOODS.keys())
 SYSTEM_PROMPT = """You are CineMood's film & TV recommendation planner.
 Convert the user's natural-language watching request (in Turkish or English) into a structured JSON search plan for TMDB and a hybrid recommender.
 
-Return ONLY valid JSON matching this exact schema (no markdown fences, no commentary):
+Return ONLY valid JSON matching this exact schema (no markdown fences, no commentary, no thinking tags):
 {
-  "summary": "short 3-7 word summary in the user's language",
-  "mood": "one of: funny, dark_comedy, happy, cozy, relaxed, romantic, sad, cry, nostalgic, inspiring, thoughtful, mindfuck, bored, psych_thriller, crime_noir, angry, excited, survival, scifi_epic, fantasy_world, true_story, epic, scared, normal",
+  "summary": "short 3-6 word summary of the user's request in the user's language",
+  "mood": "choose the single best fit from: funny, dark_comedy, happy, cozy, relaxed, romantic, sad, cry, nostalgic, inspiring, thoughtful, mindfuck, bored, psych_thriller, crime_noir, angry, excited, survival, scifi_epic, fantasy_world, true_story, epic, scared, normal",
   "genres": ["1 to 3 TMDB English genre names from: Action, Adventure, Animation, Comedy, Crime, Documentary, Drama, Family, Fantasy, History, Horror, Music, Mystery, Romance, Science Fiction, Thriller, War, Western"],
-  "exclude_genres": ["0 to 3 TMDB English genre names that clearly contradict the request"],
-  "keywords": ["4 to 8 concise lowercase English TMDB keywords, e.g. 'new year\\'s eve', 'christmas', 'snow', 'time loop', 'istanbul', 'heist', 'road trip'"],
-  "seed_titles": ["6 to 10 real, well-known, highly-rated film or TV series titles (original English or well-known international titles) that PERFECTLY match the user's exact vibe/scenario"],
-  "countries": ["optional 0 to 2 ISO-3166-1 alpha-2 country codes ONLY if the user requested a country/culture, e.g. TR, KR, JP, FR"],
+  "exclude_genres": [],
+  "keywords": ["3 to 5 concise lowercase English TMDB keywords strictly relevant ONLY to the user's request"],
+  "seed_titles": ["6 to 10 iconic, real, highly-rated movie or TV titles (original English titles) that DIRECTLY match the user's exact request"],
+  "countries": [],
   "year_from": null,
   "year_to": null,
   "max_runtime": null,
-  "reason_label": "short, natural badge text (3-6 words) in the user's language explaining why a pick matches, e.g. 'Yılbaşı gecesi atmosferine uygun'"
+  "reason_label": "short 3-5 word badge in the user's language describing why a title fits the user's request"
 }
 
 Rules:
-- NEVER translate or literally interpret proper movie/TV titles (e.g. "Ocean's Eleven" is a Las Vegas casino heist movie, NOT about the ocean/sea!). Keep proper titles verbatim in summary, seed_titles, and reason_label.
-- If the user asks for titles similar to a specific film/show (e.g. "similar to Ocean's Eleven"), put that title AND 6-8 iconic genre peers (e.g. "The Italian Job", "Now You See Me", "Logan Lucky", "Inside Man", "The Sting", "Baby Driver") in seed_titles and focused genre keywords (e.g. "heist", "con artist", "casino", "robbery") in keywords.
-- Be faithful to the exact scenario (e.g. New Year's Eve -> winter holiday classics & cozy snowy dramas; 'like Interstellar but shorter' -> sci-fi space + max_runtime 120).
-- Only set year_from, year_to, countries, or max_runtime if the user explicitly implied them (e.g. '90lar' -> 1990..1999, '2 saatten kısa' -> max_runtime 120). Otherwise leave null / [].
-- For TV requests (media=tv), provide TV series in seed_titles; for movie requests (media=movie), provide movies.
+- Every single keyword and seed_title MUST directly match the user's specific topic — never add unrelated keywords.
+- NEVER translate or literally interpret proper movie/TV titles. Keep proper titles verbatim.
+- Leave exclude_genres as [] unless the user explicitly asks to exclude a genre (e.g. 'no horror', 'korku olmasın').
+- Leave countries as [], and year_from / year_to / max_runtime as null unless the user explicitly mentions a country, decade/year, or duration.
+- For media=tv put TV series in seed_titles; for media=movie put movies.
 """
 
 # Lightweight Turkish + English fallback rules when no LLM API key / local model is active
@@ -146,10 +146,12 @@ def _sanitize_plan(raw: dict, prompt: str, lang: str, source: str):
     if mood not in VALID_MOODS:
         mood = "normal"
     genres = [g for g in (raw.get("genres") or []) if g in VALID_GENRES][:3]
-    exclude_genres = [g for g in (raw.get("exclude_genres") or []) if g in VALID_GENRES and g not in genres][:3]
+    pl = (prompt or "").lower()
+    has_neg_hint = bool(re.search(r"\b(olmas[ıi]n|olmadan|hari[çc]|istemiyorum|sevmem|d[ıi][şs][ıi]nda|no|not|without|except|avoid|minus)\b", pl))
+    exclude_genres = [g for g in (raw.get("exclude_genres") or []) if g in VALID_GENRES and g not in genres][:3] if has_neg_hint else []
     keywords = []
     for k in (raw.get("keywords") or []):
-        ks = str(k).strip().lower()
+        ks = re.sub(r"[_\-]+", " ", str(k).strip().lower()).strip()
         if ks and len(ks) <= 40 and ks not in keywords:
             keywords.append(ks)
     seeds = []
@@ -157,7 +159,6 @@ def _sanitize_plan(raw: dict, prompt: str, lang: str, source: str):
         ss = str(s).strip()
         if ss and len(ss) <= 100 and ss not in seeds:
             seeds.append(ss)
-    pl = (prompt or "").lower()
     # Guard against small/local LLMs hallucinating year/runtime/country filters the user never asked for
     has_country_hint = any(re.search(pat, pl) for pat in COUNTRY_HINTS.values()) or bool(
         re.search(r"\b(american|hollywood|european|asian|indian|bollywood|russian|nordic|scandinavian|spanish|mexican|brazilian|canadian|australian|chinese|hong kong|avrupa|asya|amerikan|rus|hint|iskandinav|meksika)\b", pl)
@@ -187,7 +188,7 @@ def _sanitize_plan(raw: dict, prompt: str, lang: str, source: str):
         "mood": mood,
         "genres": genres,
         "exclude_genres": exclude_genres,
-        "keywords": keywords[:8],
+        "keywords": keywords[:5],
         "seed_titles": seeds[:10],
         "countries": countries,
         "year_from": y_from,
@@ -572,6 +573,18 @@ class LLMPlanner:
             return heuristic_plan(prompt, media=media, lang=lang)
         src_tag = "lmstudio" if (prov == "openai" and ("127.0.0.1" in (self.openai_base or "") or "localhost" in (self.openai_base or ""))) else prov
         plan = _sanitize_plan(parsed, prompt, lang, source=f"{src_tag}:{mdl}")
+        # For local 7B-8B models, anchor well-known themes (e.g. New Year's / Christmas) with verified TMDB keywords & classics
+        if src_tag in ("lmstudio", "ollama"):
+            h = heuristic_plan(prompt, media=media, lang=lang)
+            if h.get("seed_titles"):
+                for s in reversed(h["seed_titles"][:6]):
+                    if s.lower() not in [x.lower() for x in plan["seed_titles"]]:
+                        plan["seed_titles"].insert(0, s)
+                plan["seed_titles"] = plan["seed_titles"][:10]
+                for kw in h.get("keywords") or []:
+                    if kw not in plan["keywords"]:
+                        plan["keywords"].insert(0, kw)
+                plan["keywords"] = plan["keywords"][:6]
         self._mem[ckey] = plan
         try:
             cfile.write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
