@@ -183,7 +183,10 @@
           <div class="avatar">${esc(initial(S.profile.display_name))}</div>
           <div class="meta"><span>${t.connected_as} · Letterboxd</span><b>${esc(S.profile.display_name || S.profile.username)}</b>
             <span>${st.films} ${t.films_short} · ${st.watchlist} ${t.watchlist_short}${st.avg_rating ? ` · ★ ${st.avg_rating}` : ""}</span></div>
-          <button class="btn btn-ghost" id="btnDisconnect">${t.disconnect}</button>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            ${S.profile.username ? `<button class="btn btn-ghost" id="btnLbSync" title="${esc(t.refresh)}" style="padding:8px 11px">↻ ${t.refresh}</button>` : ""}
+            <button class="btn btn-ghost" id="btnDisconnect">${t.disconnect}</button>
+          </div>
         </div>
         ${!S.profile.sources.includes("export") ? `<div class="note" style="margin:0">ℹ ${t.rss_note}
           <div style="margin-top:8px"><a class="btn btn-ghost" style="padding:7px 12px" href="https://letterboxd.com/settings/data/" target="_blank" rel="noopener">${t.export_link}</a></div></div>` : ""}
@@ -815,7 +818,38 @@
     if (tdc) tdc.onclick = () => { S.tvProfile = null; S.tvProfileId = null; store.set("tvProfile", null); S.tvResults = null; renderDiscover("tv"); };
     const dc = $("#btnDisconnect");
     if (dc) dc.onclick = () => { S.profile = null; S.profileId = null; store.set("profile", null); S.results = null; renderDiscover(); };
+    const lbSync = $("#btnLbSync");
+    if (lbSync) lbSync.onclick = () => syncLetterboxd(true);
     bindUpload();
+  }
+
+  async function syncLetterboxd(manual = false) {
+    if (!S.profileId || !S.profile?.username || S._lbSyncing) return;
+    S._lbSyncing = true;
+    const btn = $("#btnLbSync");
+    if (btn) { btn.disabled = true; btn.innerHTML = `<span class="spinner"></span>`; }
+    const prevFilms = S.profile.stats?.films || 0;
+    const prevRated = S.profile.stats?.rated || 0;
+    try {
+      const updated = await api(`/api/profile/${S.profileId}/refresh`, { method: "POST" });
+      S.profile = updated;
+      const diff = (updated.stats?.films || 0) - prevFilms;
+      const ratedChanged = (updated.stats?.rated || 0) !== prevRated;
+      if (diff > 0 || ratedChanged) {
+        S.results = null;
+        toast(diff > 0 ? "✓ " + T().lb_synced_new(diff) : "✓ " + T().lb_synced);
+        if ((location.hash.split("?")[0] || "#/") === "#/") renderDiscover("movie");
+        else if (location.hash.startsWith("#/profile")) renderProfile();
+      } else if (manual) {
+        toast(T().lb_synced);
+      }
+    } catch (err) {
+      if (manual) toast(errMsg(err));
+    } finally {
+      S._lbSyncing = false;
+      const b2 = $("#btnLbSync");
+      if (b2) { b2.disabled = false; b2.textContent = "↻ " + T().refresh; }
+    }
   }
 
   function bindUpload() {
@@ -1480,6 +1514,7 @@
     if (S.profileId) { try { S.profile = await api(`/api/profile/${S.profileId}`); } catch { S.profileId = null; store.set("profile", null); } }
     if (S.tvProfileId) { try { S.tvProfile = await api(`/api/tv/profile/${S.tvProfileId}`); } catch { S.tvProfileId = null; store.set("tvProfile", null); } }
     route();
+    if (S.profile?.username) syncLetterboxd(false);
     if (S.useWeather) loadWeather().then(w => {
       const chip = $("#wChip"); if (chip) { chip.outerHTML = weatherChip(); bindWeatherChip(); }
       if (w && $("#results")) { S.results = null; S.tvResults = null; recommend(); }   // re-rank with the weather
