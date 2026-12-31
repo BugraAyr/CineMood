@@ -766,7 +766,8 @@ class TVRecommender:
         pop = pct_rank([math.log1p(c["popularity"] or 0) for c in cands])
         ext = pct_rank([min(len(c["seeds"]), 3) / 3 + (0.15 if "discover" in c["sources"] else 0) for c in cands])
         seed_sig = pct_rank([min(len(c["seeds"]), 4) / 4 for c in cands])
-        if um["taste"] is not None:
+        pplan = ctx.get("prompt_plan")
+        if um["taste"] is not None and not pplan:
             cb_raw = np.asarray((V @ um["taste"].T).todense()).ravel()
             base = 0.56 * pct_rank(cb_raw) + 0.24 * seed_sig + 0.17 * quality + 0.03 * pop
         else:
@@ -779,7 +780,6 @@ class TVRecommender:
         pvec = ctx.get("prompt_vec")
         sim_prompt_raw = np.asarray((V @ pvec.T).todense()).ravel() if pvec is not None else np.zeros(len(cands))
         sim_prompt = pct_rank(sim_prompt_raw) if pvec is not None else np.zeros(len(cands))
-        pplan = ctx.get("prompt_plan")
         for k, c in enumerate(cands):
             reasons = []
             b = base[k]
@@ -790,9 +790,9 @@ class TVRecommender:
             eff = self._eff(c)
             if eff is not None and eff < 7.0 and not (in_wl and ctx.get("only_watchlist")):
                 b *= 0.4 if eff < 6.0 else (0.68 + 0.32 * (eff - 6.0))
-            mult, ctx_reasons = self.e.context.score(ctx, c["genres"], None, c["year"])
+            mult, ctx_reasons = (1.0, []) if pplan else self.e.context.score(ctx, c["genres"], None, c["year"])
             ep = c.get("episode_runtime")
-            if ep:
+            if ep and not pplan:
                 short, mid, long_ = EPISODE_PRIOR.get(ctx["device"], (1, 1, 1))
                 f = short if ep <= 35 else (mid if ep <= 55 else long_)
                 if ctx["late"] and ep > 55:
@@ -800,16 +800,17 @@ class TVRecommender:
                 mult *= f
                 if f > 1.05:
                     ctx_reasons.append(("episode", int(ep)))
-            if sim_pos is not None and cb_raw[k] > 0:
-                j = int(np.argmax(sim_pos[k]))
-                if sim_pos[k, j] > 0.12:
-                    reasons.append(("because", pos[j]["title"]))
-            if c["seeds"] and not any(r[0] == "because" for r in reasons):
-                reasons.append(("tmdb_rec", c["seeds"][0]))
-            reasons += [r for r in ctx_reasons if r[0] != "device"]
+            if not pplan:
+                if sim_pos is not None and cb_raw[k] > 0:
+                    j = int(np.argmax(sim_pos[k]))
+                    if sim_pos[k, j] > 0.12:
+                        reasons.append(("because", pos[j]["title"]))
+                if c["seeds"] and not any(r[0] == "because" for r in reasons):
+                    reasons.append(("tmdb_rec", c["seeds"][0]))
+                reasons += [r for r in ctx_reasons if r[0] != "device"]
             if quality[k] > 0.9:
                 reasons.append(("acclaimed", None))
-            if "trending" in c["sources"]:
+            if "trending" in c["sources"] and not pplan:
                 reasons.append(("trending", None))
             final = b * mult
             rec_idx = ctx.get("recent_idx") or {}
@@ -819,10 +820,11 @@ class TVRecommender:
                 final *= 0.25 + 0.60 * age
             if sim_dis[k] > 0.7:
                 final *= 1 - 0.35 * (sim_dis[k] - 0.7) / 0.3
-            final *= taste_genre_factor(um.get("genre_share"), c["genres"], ctx.get("chosen_genres", ()))
-            sh_share = um.get("superhero_share")
-            if sh_share is not None and sh_share < 0.04 and is_superhero(c.get("title"), c.get("kw")):
-                final *= 0.55
+            if not pplan:
+                final *= taste_genre_factor(um.get("genre_share"), c["genres"], ctx.get("chosen_genres", ()))
+                sh_share = um.get("superhero_share")
+                if sh_share is not None and sh_share < 0.04 and is_superhero(c.get("title"), c.get("kw")):
+                    final *= 0.55
             mood = ctx.get("effective_mood")
             strong_kw = {"sad", "cry", "angry", "mindfuck", "survival", "true_story", "dark_comedy", "psych_thriller", "crime_noir", "inspiring"}
             if mood in ("scifi_epic", "epic") and is_superhero(c.get("title"), c.get("kw")):

@@ -680,7 +680,8 @@ class Recommender:
         ext = pct_rank([min(len(c["seeds"]), 3) / 3 + (0.15 if "discover" in c["sources"] else 0) for c in cands])
         seed_sig = pct_rank([min(len(c["seeds"]), 4) / 4 for c in cands])
 
-        if um.has_profile and um.taste is not None:
+        pplan = ctx.get("prompt_plan")
+        if um.has_profile and um.taste is not None and not pplan:
             cb_raw = np.asarray((V @ um.taste.T).todense()).ravel()
             cb = pct_rank(cb_raw)
             if getattr(um, "member_tastes", None):   # group: average + least-misery aggregation
@@ -709,7 +710,6 @@ class Recommender:
         pvec = ctx.get("prompt_vec")
         sim_prompt_raw = np.asarray((V @ pvec.T).todense()).ravel() if pvec is not None else np.zeros(n)
         sim_prompt = pct_rank(sim_prompt_raw) if pvec is not None else np.zeros(n)
-        pplan = ctx.get("prompt_plan")
         finals, reasons_all = [], []
         for k, c in enumerate(cands):
             reasons = []
@@ -718,7 +718,7 @@ class Recommender:
             if in_wl:
                 b += 0.04
                 reasons.append(("watchlist", None))
-            if um.median_year and c["year"]:
+            if not pplan and um.median_year and c["year"]:
                 b *= 1 - 0.12 * min(1, abs(c["year"] - um.median_year) / 30)
             eff = self.effective_rating(c)
             if not (in_wl and ctx.get("only_watchlist")) and eff is not None:  # poorly / mediocrity-rated films sink smoothly
@@ -726,15 +726,16 @@ class Recommender:
                     b *= 0.35
                 elif eff < 7.0:
                     b *= 0.65 + 0.35 * (eff - 6.0)
-            if set(c["genres"] or []) and set(c["genres"]) <= {"Music", "Documentary"}:
+            if not pplan and set(c["genres"] or []) and set(c["genres"]) <= {"Music", "Documentary"}:
                 b *= 0.75                                 # concert films / docs only when they really fit
-            mult, ctx_reasons = e.context.score(ctx, c["genres"], c["runtime"], c["year"])
+            mult, ctx_reasons = (1.0, []) if pplan else e.context.score(ctx, c["genres"], c["runtime"], c["year"])
             final = b * mult
-            final *= taste_genre_factor(getattr(um, "genre_share", None), c["genres"], ctx.get("chosen_genres", ()))
-            # superhero / comic-book franchise gate: if the user rarely watches superhero films, don't flood their list
-            sh_share = getattr(um, "superhero_share", None)
-            if sh_share is not None and sh_share < 0.04 and is_superhero(c.get("title"), c.get("kw")):
-                final *= 0.55
+            if not pplan:
+                final *= taste_genre_factor(getattr(um, "genre_share", None), c["genres"], ctx.get("chosen_genres", ()))
+                # superhero / comic-book franchise gate: if the user rarely watches superhero films, don't flood their list
+                sh_share = getattr(um, "superhero_share", None)
+                if sh_share is not None and sh_share < 0.04 and is_superhero(c.get("title"), c.get("kw")):
+                    final *= 0.55
             mood = ctx.get("effective_mood")
             strong_kw = {"sad", "cry", "angry", "mindfuck", "survival", "true_story", "dark_comedy", "psych_thriller", "crime_noir", "inspiring"}
             if mood in ("scifi_epic", "epic") and is_superhero(c.get("title"), c.get("kw")):
@@ -763,21 +764,22 @@ class Recommender:
                 jitter = 1 + 0.22 * float(np.random.default_rng((int(ctx["seed"]) * 1000003 + c["tmdb_id"]) % (2**32)).standard_normal())
                 final *= max(0.55, min(1.55, jitter))
             # explanations ------------------------------------------------
-            if sim_pos is not None and cb_raw[k] > 0:
-                j = int(np.argmax(sim_pos[k]))
-                if sim_pos[k, j] > 0.12:
-                    reasons.append(("because", pos[j]["title"]))
-            if c["seeds"] and not any(r[0] == "because" for r in reasons):
-                reasons.append(("tmdb_rec", c["seeds"][0]))
-            if not np.isnan(cf_raw[k]) and cf[k] > 0.8 and cf_raw[k] >= 3.8:
-                reasons.append(("cf", round(float(cf_raw[k]), 1)))
-            reasons += ctx_reasons
-            dirs = getattr(um, "directors", None) or {}
-            hit = max(((dirs[d], d) for d in c.get("directors") or [] if d in dirs), default=None)
-            if hit:
-                final *= 1 + 0.2 * hit[0]
-                if not c.get("picked_directors"):
-                    reasons.insert(0, ("director", hit[1]))
+            if not pplan:
+                if sim_pos is not None and cb_raw[k] > 0:
+                    j = int(np.argmax(sim_pos[k]))
+                    if sim_pos[k, j] > 0.12:
+                        reasons.append(("because", pos[j]["title"]))
+                if c["seeds"] and not any(r[0] == "because" for r in reasons):
+                    reasons.append(("tmdb_rec", c["seeds"][0]))
+                if not np.isnan(cf_raw[k]) and cf[k] > 0.8 and cf_raw[k] >= 3.8:
+                    reasons.append(("cf", round(float(cf_raw[k]), 1)))
+                reasons += ctx_reasons
+                dirs = getattr(um, "directors", None) or {}
+                hit = max(((dirs[d], d) for d in c.get("directors") or [] if d in dirs), default=None)
+                if hit:
+                    final *= 1 + 0.2 * hit[0]
+                    if not c.get("picked_directors"):
+                        reasons.insert(0, ("director", hit[1]))
             if c.get("picked_actors") and not c.get("picked_directors"):
                 min_ord = min(o for _, o in c["picked_actors"])
                 final *= 1.06 if min_ord <= 5 else (0.92 if min_ord <= 12 else 0.68)
