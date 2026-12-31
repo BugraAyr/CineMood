@@ -218,11 +218,20 @@ class TMDB:
         return await self.get(f"/person/{int(person_id)}/tv_credits", language=lang, ttl=7 * 24 * 3600)
 
     async def keyword_ids(self, *names):
-        """TMDB keyword ids for words like 'romance' (cached for a month)."""
+        """TMDB keyword ids for words like 'romance' or 'soccer' (cached for a month)."""
         ids = []
         for n in names:
-            d = await self.get("/search/keyword", query=n, page=1, ttl=30 * 24 * 3600)
-            for k in (d or {}).get("results", [])[:10]:
-                if k.get("name", "").lower() == n.lower():
-                    ids.append(k["id"])
+            nl = (n or "").strip().lower()
+            if not nl:
+                continue
+            d = await self.get("/search/keyword", query=nl, page=1, ttl=30 * 24 * 3600)
+            results = (d or {}).get("results", [])[:15]
+            exact = [k["id"] for k in results if (k.get("name") or "").lower() == nl]
+            if exact:
+                ids.extend(exact)
+            else:
+                # Fallback for TMDB parenthetical/compound keywords like "football (soccer)" or "basketball player"
+                close = [k for k in results if nl in (k.get("name") or "").lower()]
+                close.sort(key=lambda k: len(k.get("name") or ""))
+                ids.extend(k["id"] for k in close[:2])
         return list(dict.fromkeys(ids))

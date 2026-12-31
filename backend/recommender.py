@@ -1272,6 +1272,10 @@ class Recommender:
                             c["score"] *= lift
                 best = strong
                 prompt_gated = True
+            elif exclude:
+                # On "more / reroll", when all genuine prompt matches have been shown, return empty so UI cleanly reshuffles
+                best = []
+                prompt_gated = True
             elif t3:
                 best = t3
                 prompt_gated = True

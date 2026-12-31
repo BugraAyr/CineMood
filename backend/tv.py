@@ -683,6 +683,9 @@ class TVRecommender:
                             c["score"] *= lift
                 best = strong
                 prompt_gated = True
+            elif exclude:
+                best = []
+                prompt_gated = True
             elif t3:
                 best = t3
                 prompt_gated = True
