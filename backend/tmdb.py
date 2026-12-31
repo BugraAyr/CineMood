@@ -230,8 +230,7 @@ class TMDB:
             if exact:
                 ids.extend(exact)
             else:
-                # Fallback for TMDB parenthetical/compound keywords like "football (soccer)" or "basketball player"
+                # Fallback for TMDB parenthetical/compound keywords like "football (soccer)" — preserve TMDB's own relevance order
                 close = [k for k in results if nl in (k.get("name") or "").lower()]
-                close.sort(key=lambda k: len(k.get("name") or ""))
                 ids.extend(k["id"] for k in close[:2])
         return list(dict.fromkeys(ids))
