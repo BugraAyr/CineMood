@@ -53,9 +53,9 @@ Rules:
 
 # Lightweight Turkish + English fallback rules when no LLM API key / local model is active
 FALLBACK_THEMES = [
-    (r"(yılbaşı|yilbasi|yeni yıl|yeni yil|new year)", "cozy", ["Comedy", "Drama", "Romance"],
-     ["new year's eve", "holiday", "christmas", "winter", "snow"],
-     ["When Harry Met Sally...", "The Holdovers", "The Apartment", "About Time", "The Holiday", "Bridget Jones's Diary", "Four Rooms", "Sleepless in Seattle"],
+    (r"(yılbaşı|yilbasi|yeni yıl|yeni yil|new year)", "cozy", ["Comedy", "Family", "Romance"],
+     ["christmas", "new year's eve", "holiday"],
+     ["Home Alone", "Klaus", "Love Actually", "The Holiday", "When Harry Met Sally...", "It's a Wonderful Life", "Elf", "The Holdovers", "The Apartment", "Die Hard"],
      "Yılbaşı gecesi atmosferine uygun", "Fits a New Year's Eve vibe"),
     (r"(noel|christmas|xmas|karlı|karli|kış|kis gecesi|snow)", "cozy", ["Family", "Comedy", "Drama"],
      ["christmas", "snow", "winter", "holiday", "cozy"],
@@ -450,9 +450,9 @@ class LLMPlanner:
                     avail.append(name)
             if not avail:
                 return False, model
-            if model and model in avail:
+            if model and model in avail and model not in ("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"):
                 return True, model
-            for pref in ("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash", "gemini-flash-latest", "gemini-1.5-flash"):
+            for pref in ("gemini-flash-lite-latest", "gemini-3.1-flash-lite", "gemini-flash-latest", "gemini-3-flash-preview"):
                 if pref in avail:
                     return True, pref
             for name in avail:
@@ -486,18 +486,24 @@ class LLMPlanner:
             return False
 
     async def _call_gemini(self, user_msg: str):
-        for cand in dict.fromkeys([self.gemini_model, "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]):
-            r = await self.client.post(
-                f"https://generativelanguage.googleapis.com/v1beta/models/{cand}:generateContent",
-                params={"key": self.gemini_key},
-                json={
-                    "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
-                    "contents": [{"parts": [{"text": user_msg}]}],
-                    "generationConfig": {"temperature": 0.3, "responseMimeType": "application/json"},
-                },
-                timeout=25.0,
-            )
+        for cand in dict.fromkeys([self.gemini_model, "gemini-flash-lite-latest", "gemini-3.1-flash-lite", "gemini-flash-latest"]):
+            try:
+                r = await self.client.post(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{cand}:generateContent",
+                    params={"key": self.gemini_key},
+                    json={
+                        "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+                        "contents": [{"parts": [{"text": user_msg}]}],
+                        "generationConfig": {"temperature": 0.3, "responseMimeType": "application/json"},
+                    },
+                    timeout=18.0,
+                )
+            except Exception as ex:
+                print(f"   ⚠ Gemini ({cand}) timeout/error: {type(ex).__name__}")
+                continue
             if r.status_code == 200:
+                if cand != self.gemini_model:
+                    self.gemini_model = cand
                 data = r.json()
                 parts = (((data.get("candidates") or [{}])[0].get("content") or {}).get("parts") or [])
                 return "".join(p.get("text", "") for p in parts)

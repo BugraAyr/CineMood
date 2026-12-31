@@ -324,7 +324,7 @@
     const curProv = S.llmProviderDraft || llm.provider || "gemini";
     const needsKey = curProv !== "ollama";
     const showUrl = curProv === "ollama" || curProv === "openai";
-    const defaultModelPh = curProv === "gemini" ? "gemini-2.5-flash" : curProv === "ollama" ? "llama3.2" : curProv === "groq" ? "llama-3.3-70b-versatile" : "gpt-4o-mini";
+    const defaultModelPh = curProv === "gemini" ? "gemini-flash-lite-latest" : curProv === "ollama" ? "llama3.2" : curProv === "groq" ? "llama-3.3-70b-versatile" : "gpt-4o-mini";
     const defaultUrlPh = curProv === "ollama" ? (llm.url || "http://127.0.0.1:11434") : "https://api.openai.com/v1 (veya http://127.0.0.1:1234/v1)";
     const localBlock = Array.isArray(S.localModels)
       ? (S.localModels.length
