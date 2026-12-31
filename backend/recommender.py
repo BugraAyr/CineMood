@@ -101,11 +101,12 @@ class UserModel:
 
 
 class Recommender:
-    def __init__(self, engine: Engine, tmdb: TMDB, imdb, omdb):
+    def __init__(self, engine: Engine, tmdb: TMDB, imdb, omdb, llm=None):
         self.e = engine
         self.tmdb = tmdb
         self.imdb = imdb
         self.omdb = omdb
+        self.llm = llm
         self.profiles = {}
 
     # =================================================================== profiles
@@ -704,6 +705,9 @@ class Recommender:
         # "not interested" feedback: films very similar to the ones you dismissed sink
         dis = ctx.get("dislike")
         sim_dis = pct_rank(np.asarray((V @ dis.T).todense()).ravel()) if dis is not None else np.zeros(n)
+        pvec = ctx.get("prompt_vec")
+        sim_prompt = pct_rank(np.asarray((V @ pvec.T).todense()).ravel()) if pvec is not None else np.zeros(n)
+        pplan = ctx.get("prompt_plan")
         finals, reasons_all = [], []
         for k, c in enumerate(cands):
             reasons = []
@@ -781,6 +785,20 @@ class Recommender:
                 reasons.insert(0, ("picked_actor", ", ".join(a for a, _ in c["picked_actors"][:2])))
             if c.get("picked_directors"):
                 reasons.insert(0, ("picked_director", ", ".join(c["picked_directors"][:2])))
+            if pplan:
+                pkws = set(pplan.get("keywords") or [])
+                kw_hit = bool(c.get("prompt_kw")) or (bool(pkws) and any(str(k).lower() in pkws for k in (c.get("kw") or [])))
+                if c.get("prompt_seed"):
+                    final *= 2.05
+                    reasons.insert(0, ("prompt_match", pplan["reason_label"]))
+                elif kw_hit:
+                    final *= 1.55
+                    reasons.insert(0, ("prompt_match", pplan["reason_label"]))
+                elif sim_prompt[k] > 0.65:
+                    final *= 1.0 + 0.45 * (sim_prompt[k] - 0.5)
+                    reasons.insert(0, ("prompt_match", pplan["reason_label"]))
+                else:
+                    final *= 0.72
             if ctx.get("rewatch_fallback") and c["tmdb_id"] in um.watched:
                 reasons.append(("rewatch_pick", None))
             if quality[k] > 0.9:
@@ -905,19 +923,106 @@ class Recommender:
             maxsim = np.maximum(maxsim, S[j])
         return [pool[i] for i in chosen]
 
+    async def _prompt_candidates(self, plan, f: Filters, rnd=0):
+        """Resolve LLM seed titles + TMDB keyword discovery + seed recommendation graph for a free-text prompt."""
+        if not plan:
+            return []
+        out = []
+        seed_ids = []
+        if self.tmdb.available:
+            # 1) Resolve LLM-suggested seed titles on TMDB
+            searches = await asyncio.gather(*(self.tmdb.search(t) for t in (plan.get("seed_titles") or [])[:10]))
+            for res in searches:
+                if res:
+                    r = res[0]
+                    if r.get("adult"):
+                        continue
+                    c = self._cand_from_tmdb(r, "discover")
+                    c["prompt_seed"] = True
+                    out.append(c)
+                    seed_ids.append((r["id"], r.get("title")))
+            # 2) Expand candidate pool via TMDB recommendations of top seed titles + prompt keywords
+            tasks, meta = [], []
+            for sid, stitle in seed_ids[:5]:
+                tasks.append(self.tmdb.recommendations(sid, page=1 + (rnd % 2)))
+                meta.append(("pseed_rec", stitle))
+            if plan.get("keywords"):
+                kids = await self.tmdb.keyword_ids(*plan["keywords"][:8])
+                if kids:
+                    extra = f.tmdb_params()
+                    if f.exclude_genres:
+                        extra["without_genres"] = ",".join(str(GENRE_NAME_TO_ID[g]) for g in f.exclude_genres if g in GENRE_NAME_TO_ID)
+                    gids = [GENRE_NAME_TO_ID[g] for g in (f.genres or plan.get("genres") or []) if g in GENRE_NAME_TO_ID][:3]
+                    kw_extra = {**extra, "with_keywords": "|".join(str(x) for x in kids)}
+                    for page in range(1, min(3 * (rnd + 1), 8) + 1):
+                        tasks.append(self.tmdb.discover(gids, page=page, min_votes=25, **kw_extra))
+                        meta.append(("pkw", None))
+                    tasks.append(self.tmdb.discover(gids, page=1, min_votes=25, sort="popularity.desc", **kw_extra))
+                    meta.append(("pkw", None))
+            if tasks:
+                results = await asyncio.gather(*tasks)
+                for (src, seed), res in zip(meta, results):
+                    for r in res or []:
+                        if r.get("adult"):
+                            continue
+                        c = self._cand_from_tmdb(r, "discover", seed if src == "pseed_rec" else None)
+                        if src == "pkw":
+                            c["prompt_kw"] = True
+                            c["filter_ok"] = True
+                            if f.providers:
+                                c["provider_ids"] = list(f.providers)
+                        elif src == "pseed_rec":
+                            c["prompt_kw"] = True
+                        out.append(c)
+        else:
+            # Offline fallback: resolve seed titles against local catalog
+            for title in (plan.get("seed_titles") or [])[:10]:
+                row = self.e.match_local(title, None)
+                if row is None:
+                    df_m = self.e.search_local(title, limit=1)
+                    row = df_m.iloc[0] if len(df_m) else None
+                if row is not None:
+                    c = self._cand_from_row(int(row.name), row)
+                    c["prompt_seed"] = True
+                    out.append(c)
+        return out
+
     async def recommend(self, profile_id=None, ml_user_id=None, mood="normal", strategy="match", device="desktop",
                         companion="alone", hour=20, weekday=6, month=1, n=20, lang="en-US", region="TR",
                         exclude=(), filters: Filters = None, partner_id=None, weather=None,
-                        discovery="balanced", seed=None, round_=0, disliked=(), recent=()):
+                        discovery="balanced", seed=None, round_=0, disliked=(), recent=(), prompt=None):
         e = self.e
         f = filters or Filters()
         f.region = region
+        prompt_text = (prompt or "").strip()
+        prompt_plan = None
+        if prompt_text:
+            from .llm import heuristic_plan
+            prompt_plan = await self.llm.plan(prompt_text, media="movie", lang=lang) if self.llm else heuristic_plan(prompt_text, "movie", lang)
+            if prompt_plan:
+                # Apply LLM-extracted constraints ONLY where the user hasn't set an explicit filter
+                if not f.countries and prompt_plan.get("countries"):
+                    f.countries = list(prompt_plan["countries"])
+                if not f.year_from and prompt_plan.get("year_from"):
+                    f.year_from = prompt_plan["year_from"]
+                if not f.year_to and prompt_plan.get("year_to"):
+                    f.year_to = prompt_plan["year_to"]
+                if f.runtime_mode == "any" and not f.max_runtime and prompt_plan.get("max_runtime"):
+                    f.max_runtime = prompt_plan["max_runtime"]
+                if not f.exclude_genres and prompt_plan.get("exclude_genres"):
+                    f.exclude_genres = [g for g in prompt_plan["exclude_genres"] if g not in (f.genres or [])]
         all_person_mode = bool(f.people_active and f.person_scope == "all")
         um = self.build_group([profile_id, partner_id]) if partner_id else self.build_user(profile_id, ml_user_id)
         # in 'all' filmography mode with default 'score' sort, keep mood as a soft ranking signal (without _mood_gate hiding anything!)
-        eff_req_mood = mood if (not all_person_mode or f.person_sort == "score") else "normal"
+        req_mood = prompt_plan["mood"] if (prompt_plan and mood == "normal" and prompt_plan.get("mood") != "normal") else mood
+        eff_req_mood = req_mood if (not all_person_mode or f.person_sort == "score") else "normal"
         ctx = e.context.build(eff_req_mood, strategy, device, companion, hour, weekday, month, weather)
         ctx["discovery"], ctx["seed"], ctx["only_watchlist"] = discovery, (None if all_person_mode else seed), f.only_watchlist
+        if prompt_plan:
+            ctx["prompt_plan"] = prompt_plan
+            ctx["prompt_vec"] = e.vectorize(prompt_plan.get("genres") or [],
+                                            f"{prompt_plan.get('summary', '')} {' '.join(prompt_plan.get('keywords') or [])}",
+                                            prompt_plan.get("keywords") or [])
         apply_genre_override(ctx, f)
         recent_list = [] if f.people_active else [int(x) for x in list(recent)[-80:]]
         ctx["recent"] = set(recent_list)
@@ -1022,18 +1127,22 @@ class Recommender:
                 ext_cands.append(c)
         else:
             ext_cands = await self._external_candidates(um, ctx, lang, f, rnd)
+            if prompt_plan and not f.only_watchlist:
+                ext_cands = (await self._prompt_candidates(prompt_plan, f, rnd)) + ext_cands
         for c in ext_cands:
             if c["tmdb_id"] in excl or not f.check(c):
                 continue
             # items from unfiltered sources (seed recommendations, trending) with unknown runtime / country
             # would crowd out the filtered discover results -> skip them when such a filter is active
-            if person_pool is None and not c.get("filter_ok") and c["row"] is None and "watchlist" not in c["sources"] and (
+            if person_pool is None and not c.get("filter_ok") and not c.get("prompt_seed") and not c.get("prompt_kw") and c["row"] is None and "watchlist" not in c["sources"] and (
                     (f.runtime_mode != "any" and c["runtime"] is None) or (f.countries and not c.get("countries"))):
                 continue
             if c["tmdb_id"] in pool:
                 pool[c["tmdb_id"]]["sources"] |= c["sources"]
                 pool[c["tmdb_id"]]["seeds"] += c["seeds"]
                 pool[c["tmdb_id"]]["mood_kw"] = pool[c["tmdb_id"]].get("mood_kw") or c.get("mood_kw", False)
+                pool[c["tmdb_id"]]["prompt_seed"] = pool[c["tmdb_id"]].get("prompt_seed") or c.get("prompt_seed", False)
+                pool[c["tmdb_id"]]["prompt_kw"] = pool[c["tmdb_id"]].get("prompt_kw") or c.get("prompt_kw", False)
                 if c.get("filter_ok"):
                     pool[c["tmdb_id"]]["filter_ok"] = True
                 if c.get("provider_ids") and pool[c["tmdb_id"]].get("provider_ids") is None:
@@ -1043,7 +1152,7 @@ class Recommender:
                 for k in ("picked_actors", "picked_directors", "person_matches", "loc_title", "loc_orig", "loc_overview", "loc_poster"):
                     if c.get(k) and not pool[c["tmdb_id"]].get(k):
                         pool[c["tmdb_id"]][k] = c[k]
-            elif (c["vote_count"] or 0) >= min_votes or "watchlist" in c["sources"] or person_pool is not None:
+            elif (c["vote_count"] or 0) >= min_votes or "watchlist" in c["sources"] or person_pool is not None or c.get("prompt_seed"):
                 pool[c["tmdb_id"]] = c
         today = __import__("datetime").date.today()
         this_year, today_s = today.year, today.isoformat()
@@ -1052,8 +1161,15 @@ class Recommender:
                  and not ("trending" in c["sources"] and len(c["sources"]) == 1 and um.has_profile
                           and (c["vote_count"] or 0) < 300)]
         if not cands:
-            ctx_empty = {k: v for k, v in ctx.items() if k not in ("dislike", "recent", "recent_idx")}
+            ctx_empty = {k: v for k, v in ctx.items() if k not in ("dislike", "recent", "recent_idx", "prompt_vec", "prompt_plan")}
             res_empty = {"items": [], "context": ctx_empty, "user": self._user_summary(um)}
+            if prompt_plan:
+                res_empty["prompt_plan"] = {
+                    "summary": prompt_plan["summary"],
+                    "reason_label": prompt_plan["reason_label"],
+                    "source": prompt_plan["source"],
+                    "keywords": prompt_plan["keywords"],
+                }
             if person_pool is not None:
                 res_empty["person_stats"] = {"total": watched_hidden, "shown": 0, "watched_hidden": watched_hidden, "scope": f.person_scope}
             return res_empty
@@ -1111,7 +1227,7 @@ class Recommender:
         if f.min_rating:
             best = [c for c in best if (self.effective_rating(c) or c["vote_average"] or 0) >= f.min_rating]
         if not all_person_mode:
-            best = self._mood_gate(best, ctx, n, soft=f.people_active)
+            best = self._mood_gate(best, ctx, n, soft=bool(f.people_active or prompt_plan))
         if not f.only_watchlist and not f.people_active:
             best = self._cap_watchlist(best, n, lambda c: c["tmdb_id"] in um.watchlist or "watchlist" in c["sources"])
         if all_person_mode:
@@ -1142,8 +1258,15 @@ class Recommender:
                 it["watched"] = True
                 if user_ratings.get(it["tmdb_id"]):
                     it["rating"] = user_ratings[it["tmdb_id"]]
-        ctx_clean = {k: v for k, v in ctx.items() if k not in ("dislike", "recent", "recent_idx")}
+        ctx_clean = {k: v for k, v in ctx.items() if k not in ("dislike", "recent", "recent_idx", "prompt_vec", "prompt_plan")}
         out_payload = {"items": items, "context": ctx_clean, "user": self._user_summary(um)}
+        if prompt_plan:
+            out_payload["prompt_plan"] = {
+                "summary": prompt_plan["summary"],
+                "reason_label": prompt_plan["reason_label"],
+                "source": prompt_plan["source"],
+                "keywords": prompt_plan["keywords"],
+            }
         if person_pool is not None:
             total_avail = len(best) if all_person_mode else (len(best) + watched_hidden)
             out_payload["person_stats"] = {

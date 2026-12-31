@@ -88,10 +88,11 @@ def save_profile(p):
 
 
 class TVRecommender:
-    def __init__(self, engine, tmdb, imdb):
+    def __init__(self, engine, tmdb, imdb, llm=None):
         self.e = engine
         self.tmdb = tmdb
         self.imdb = imdb
+        self.llm = llm
 
     # ------------------------------------------------------------- profile
     async def _meta(self, tv_id):
@@ -382,18 +383,79 @@ class TVRecommender:
             }
         return out
 
+    async def _prompt_tv_candidates(self, plan, f: Filters, WG: str, rnd=0):
+        if not plan or not self.tmdb.available:
+            return []
+        out = []
+        seed_ids = []
+        searches = await asyncio.gather(*(self.tmdb.tv_search(t) for t in (plan.get("seed_titles") or [])[:10]))
+        for res in searches:
+            if res:
+                r = res[0]
+                if set(r.get("genre_ids") or []) & {10763, 10767, 10764, 10766}:
+                    continue
+                c = self._cand(r, "discover")
+                c["prompt_seed"] = True
+                out.append(c)
+                seed_ids.append((r["id"], r.get("name")))
+        tasks, meta = [], []
+        for sid, sname in seed_ids[:5]:
+            tasks.append(self.tmdb.tv_recommendations(sid))
+            meta.append(("pseed_rec", sname))
+        if plan.get("keywords"):
+            kids = await self.tmdb.keyword_ids(*plan["keywords"][:8])
+            if kids:
+                extra = f.tmdb_params(tv=True)
+                gids = list(dict.fromkeys(MOVIE_TO_TV_ID[g] for g in (f.genres or plan.get("genres") or []) if g in MOVIE_TO_TV_ID))[:3]
+                kw_extra = {**extra, "with_keywords": "|".join(str(x) for x in kids), "without_genres": WG}
+                for page in range(1, min(2 * (rnd + 1), 6) + 1):
+                    tasks.append(self.tmdb.tv_discover(gids, page=page, min_votes=20, **kw_extra))
+                    meta.append(("pkw", None))
+        if tasks:
+            results = await asyncio.gather(*tasks)
+            for (src, seed), res in zip(meta, results):
+                for r in res or []:
+                    if set(r.get("genre_ids") or []) & {10763, 10767, 10764, 10766}:
+                        continue
+                    c = self._cand(r, "discover", seed if src == "pseed_rec" else None)
+                    c["prompt_kw"] = True
+                    if src == "pkw" and f.providers:
+                        c["provider_ids"] = list(f.providers)
+                    out.append(c)
+        return out
+
     async def recommend(self, profile_id=None, mood="normal", strategy="match", device="tv", companion="alone",
                         hour=20, weekday=6, month=1, n=20, lang="en-US", region="TR", exclude=(), filters: Filters = None,
-                        weather=None, discovery="balanced", seed=None, round_=0, disliked=(), recent=()):
+                        weather=None, discovery="balanced", seed=None, round_=0, disliked=(), recent=(), prompt=None):
         f = filters or Filters()
         f.region = region
         if not self.tmdb.available:
             return {"items": [], "offline": True}
+        prompt_text = (prompt or "").strip()
+        prompt_plan = None
+        if prompt_text:
+            from .llm import heuristic_plan
+            prompt_plan = await self.llm.plan(prompt_text, media="tv", lang=lang) if self.llm else heuristic_plan(prompt_text, "tv", lang)
+            if prompt_plan:
+                if not f.countries and prompt_plan.get("countries"):
+                    f.countries = list(prompt_plan["countries"])
+                if not f.year_from and prompt_plan.get("year_from"):
+                    f.year_from = prompt_plan["year_from"]
+                if not f.year_to and prompt_plan.get("year_to"):
+                    f.year_to = prompt_plan["year_to"]
+                if not f.exclude_genres and prompt_plan.get("exclude_genres"):
+                    f.exclude_genres = [g for g in prompt_plan["exclude_genres"] if g not in (f.genres or [])]
         all_person_mode = bool(f.people_active and f.person_scope == "all")
         um = self.build_user(profile_id)
-        eff_req_mood = mood if (not all_person_mode or f.person_sort == "score") else "normal"
+        req_mood = prompt_plan["mood"] if (prompt_plan and mood == "normal" and prompt_plan.get("mood") != "normal") else mood
+        eff_req_mood = req_mood if (not all_person_mode or f.person_sort == "score") else "normal"
         ctx = self.e.context.build(eff_req_mood, strategy, device, companion, hour, weekday, month, weather)
         ctx["discovery"], ctx["seed"], ctx["only_watchlist"] = discovery, (None if all_person_mode else seed), f.only_watchlist
+        if prompt_plan:
+            ctx["prompt_plan"] = prompt_plan
+            ctx["prompt_vec"] = self.e.vectorize(prompt_plan.get("genres") or [],
+                                                 f"{prompt_plan.get('summary', '')} {' '.join(prompt_plan.get('keywords') or [])}",
+                                                 prompt_plan.get("keywords") or [])
         from .recommender import apply_genre_override, _sort_person_items
         apply_genre_override(ctx, f)
         recent_list = [] if f.people_active else [int(x) for x in list(recent)[-80:]]
@@ -491,6 +553,15 @@ class TVRecommender:
                         c[lk] = pinfo[lk]
                 if f.check(c, tv=True):
                     pool[tid] = c
+        if prompt_plan and person_pool is None and not f.only_watchlist:
+            for c in await self._prompt_tv_candidates(prompt_plan, f, WG, rnd):
+                if c["tmdb_id"] in excl or not f.check(c, tv=True):
+                    continue
+                if c["tmdb_id"] in pool:
+                    pool[c["tmdb_id"]]["prompt_seed"] = pool[c["tmdb_id"]].get("prompt_seed") or c.get("prompt_seed", False)
+                    pool[c["tmdb_id"]]["prompt_kw"] = pool[c["tmdb_id"]].get("prompt_kw") or c.get("prompt_kw", False)
+                else:
+                    pool[c["tmdb_id"]] = c
         for (src, seed), res in zip(meta, results):
             for r in res or []:
                 if r["id"] in excl or (r.get("vote_count") or 0) < (5 if f.providers else (10 if (f.countries or f.runtime_mode == "short") else 30)):
@@ -537,7 +608,14 @@ class TVRecommender:
         today_s = __import__("datetime").date.today().isoformat()
         cands = [c for c in pool.values() if f.check(c, tv=True) and not (c.get("first_air") and c["first_air"] > today_s)]
         if not cands:
-            res_e = {"items": [], "context": {k: v for k, v in ctx.items() if k not in ("dislike", "recent", "recent_idx")}}
+            res_e = {"items": [], "context": {k: v for k, v in ctx.items() if k not in ("dislike", "recent", "recent_idx", "prompt_vec", "prompt_plan")}}
+            if prompt_plan:
+                res_e["prompt_plan"] = {
+                    "summary": prompt_plan["summary"],
+                    "reason_label": prompt_plan["reason_label"],
+                    "source": prompt_plan["source"],
+                    "keywords": prompt_plan["keywords"],
+                }
             if person_pool is not None:
                 res_e["person_stats"] = {"total": watched_hidden, "shown": 0, "watched_hidden": watched_hidden, "scope": f.person_scope}
             return res_e
@@ -567,14 +645,21 @@ class TVRecommender:
             floored = [c for c in best if (self._eff(c) or 7) >= tv_floor or (f.only_watchlist and "watchlist" in c["sources"])]
             best = floored if (floored or not f.people_active) else best
         if not best:
-            res_e = {"items": [], "context": {k: v for k, v in ctx.items() if k not in ("dislike", "recent", "recent_idx")}}
+            res_e = {"items": [], "context": {k: v for k, v in ctx.items() if k not in ("dislike", "recent", "recent_idx", "prompt_vec", "prompt_plan")}}
+            if prompt_plan:
+                res_e["prompt_plan"] = {
+                    "summary": prompt_plan["summary"],
+                    "reason_label": prompt_plan["reason_label"],
+                    "source": prompt_plan["source"],
+                    "keywords": prompt_plan["keywords"],
+                }
             if person_pool is not None:
                 res_e["person_stats"] = {"total": watched_hidden, "shown": 0, "watched_hidden": watched_hidden, "scope": f.person_scope}
             return res_e
         self._score(best, um, ctx)
         from .recommender import Recommender
         if not all_person_mode:
-            best = Recommender._mood_gate(best, ctx, n, soft=f.people_active)
+            best = Recommender._mood_gate(best, ctx, n, soft=bool(f.people_active or prompt_plan))
         if not f.only_watchlist and not f.people_active:
             best = Recommender._cap_watchlist(best, n, lambda c: "watchlist" in c["sources"])
         if all_person_mode:
@@ -603,9 +688,16 @@ class TVRecommender:
                 it["watched"] = True
                 if tv_user_ratings.get(it["tmdb_id"]):
                     it["rating"] = tv_user_ratings[it["tmdb_id"]]
-        ctx_clean = {k: v for k, v in ctx.items() if k not in ("dislike", "recent", "recent_idx")}
+        ctx_clean = {k: v for k, v in ctx.items() if k not in ("dislike", "recent", "recent_idx", "prompt_vec", "prompt_plan")}
         out_payload = {"items": items, "context": ctx_clean,
                        "user": {"kind": um["kind"], "name": um["name"], "shows": len(um["watched"])}}
+        if prompt_plan:
+            out_payload["prompt_plan"] = {
+                "summary": prompt_plan["summary"],
+                "reason_label": prompt_plan["reason_label"],
+                "source": prompt_plan["source"],
+                "keywords": prompt_plan["keywords"],
+            }
         if person_pool is not None:
             total_avail = len(best) if all_person_mode else (len(best) + watched_hidden)
             out_payload["person_stats"] = {
@@ -656,6 +748,9 @@ class TVRecommender:
         sim_pos = np.asarray((V @ sparse.vstack([f["vec"] for f in pos]).T).todense()) if pos else None
         dis = ctx.get("dislike")
         sim_dis = pct_rank(np.asarray((V @ dis.T).todense()).ravel()) if dis is not None else np.zeros(len(cands))
+        pvec = ctx.get("prompt_vec")
+        sim_prompt = pct_rank(np.asarray((V @ pvec.T).todense()).ravel()) if pvec is not None else np.zeros(len(cands))
+        pplan = ctx.get("prompt_plan")
         for k, c in enumerate(cands):
             reasons = []
             b = base[k]
@@ -736,6 +831,20 @@ class TVRecommender:
                 reasons.insert(0, ("picked_actor", ", ".join(a for a, _ in c["picked_actors"][:2])))
             if c.get("picked_directors"):
                 reasons.insert(0, ("picked_director", ", ".join(c["picked_directors"][:2])))
+            if pplan:
+                pkws = set(pplan.get("keywords") or [])
+                kw_hit = bool(c.get("prompt_kw")) or (bool(pkws) and any(str(k).lower() in pkws for k in (c.get("kw") or [])))
+                if c.get("prompt_seed"):
+                    final *= 2.05
+                    reasons.insert(0, ("prompt_match", pplan["reason_label"]))
+                elif kw_hit:
+                    final *= 1.55
+                    reasons.insert(0, ("prompt_match", pplan["reason_label"]))
+                elif sim_prompt[k] > 0.65:
+                    final *= 1.0 + 0.45 * (sim_prompt[k] - 0.5)
+                    reasons.insert(0, ("prompt_match", pplan["reason_label"]))
+                else:
+                    final *= 0.72
             if ctx.get("rewatch_fallback") and c["tmdb_id"] in um["watched"]:
                 reasons.append(("rewatch_pick", None))
             c["score"] = float(final)

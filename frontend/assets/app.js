@@ -21,6 +21,7 @@
     weather: null, city: store.get("city", "İstanbul"), useWeather: store.get("useWeather", true),
     discovery: store.get("discovery", "balanced"), seed: null,
     filtersOpen: false, moodCat: "all", partner: store.get("partner", null), providerList: {},
+    prompt: "", llmSetupOpen: false, llmProviderDraft: null, localModels: null,
     tvProfileId: store.get("tvProfile", null), tvProfile: null, tvResults: null, mode: "movie",
     health: null, profile: null, results: null, loading: false,
   };
@@ -231,7 +232,7 @@
   }
 
   function tmdbBanner() {
-    const stale = S.health && S.health.version !== "2.2"
+    const stale = S.health && S.health.version !== "2.3"
       ? `<div class="banner" style="background:rgba(245,158,11,.14);border-color:rgba(245,158,11,.4);color:#fde68a">🔄 ${esc(T().stale_server)}</div>`
       : "";
     if (!S.health || S.health.tmdb) return stale;
@@ -296,6 +297,143 @@
     });
   }
 
+  function aiPromptBox(tv) {
+    const t = T();
+    const llm = S.health?.llm || {};
+    const canSetup = S.health?.can_setup_llm !== false;
+    const provLabel = t.ai_source_labels?.[llm.provider] || llm.provider || "";
+    const statusText = llm.configured
+      ? `${llm.provider === "ollama" ? "🖥️" : "🤖"} ${provLabel}${llm.model ? " · " + llm.model : ""}`
+      : `⚡ ${t.ai_status_fallback}`;
+    const examples = tv ? t.ai_examples_tv : t.ai_examples;
+    const curProv = S.llmProviderDraft || llm.provider || "gemini";
+    const needsKey = curProv !== "ollama";
+    const showUrl = curProv === "ollama" || curProv === "openai";
+    const defaultModelPh = curProv === "gemini" ? "gemini-2.5-flash" : curProv === "ollama" ? "llama3.2" : curProv === "groq" ? "llama-3.3-70b-versatile" : "gpt-4o-mini";
+    const defaultUrlPh = curProv === "ollama" ? (llm.url || "http://127.0.0.1:11434") : "https://api.openai.com/v1 (veya http://127.0.0.1:1234/v1)";
+    const localBlock = Array.isArray(S.localModels)
+      ? (S.localModels.length
+          ? `<div class="llm-local-list"><span>${esc(t.ai_local_found(S.localModels.length))}</span>${S.localModels.map((m, idx) =>
+              `<button type="button" class="ai-chip" data-pick-local="${idx}">🖥️ ${esc(m.provider)} · ${esc(m.model)}</button>`).join("")}</div>`
+          : `<div class="llm-local-list"><span>ℹ ${esc(t.ai_no_local)}</span></div>`)
+      : "";
+    const setupHtml = S.llmSetupOpen && canSetup ? `
+      <form class="llm-setup" id="llmSetupForm">
+        <p><b>🔑 ${esc(t.ai_setup_title)}</b> — ${esc(t.ai_setup_sub)}
+          ${curProv === "gemini" ? ` <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener"><u>${esc(t.ai_gemini_link)}</u></a>` : ""}
+          ${curProv === "groq" ? ` <a href="https://console.groq.com/keys" target="_blank" rel="noopener"><u>${esc(t.ai_groq_link)}</u></a>` : ""}</p>
+        <div class="llm-grid">
+          <select class="pill-select" id="llmProvSel">${Object.entries(t.ai_providers).map(([k, lbl]) =>
+            `<option value="${k}" ${curProv === k ? "selected" : ""}>${esc(lbl)}</option>`).join("")}</select>
+          ${needsKey ? `<input class="input" id="llmKeyIn" type="password" placeholder="${esc(t.ai_key_ph)}${curProv === "openai" ? " (LM Studio: boş)" : ""}" autocomplete="off">` : ""}
+          <input class="input" id="llmModelIn" type="text" placeholder="${esc(t.ai_model_ph)}: ${esc(defaultModelPh)}" value="${esc(curProv === llm.provider && llm.model ? llm.model : "")}" autocomplete="off">
+          ${showUrl ? `<input class="input" id="llmUrlIn" type="text" placeholder="${esc(defaultUrlPh)}" value="${esc(curProv === "ollama" ? (llm.url || "http://127.0.0.1:11434") : "")}" autocomplete="off">` : ""}
+        </div>
+        ${localBlock}
+        <div class="llm-actions">
+          <button type="submit" class="btn btn-primary" id="llmSaveBtn" style="padding:8px 14px">${esc(t.ai_save)}</button>
+          <button type="button" class="btn btn-ghost" id="llmDetectBtn" style="padding:8px 12px">🔍 ${esc(t.ai_detect_local)}</button>
+          ${llm.configured ? `<button type="button" class="btn btn-ghost" id="llmDisableBtn" style="padding:8px 12px">${esc(t.ai_disable)}</button>` : ""}
+        </div>
+      </form>` : "";
+    return `<section class="ai-prompt-box" id="aiPromptBox">
+      <div class="ai-head">
+        <h3>✨ ${esc(t.ai_title)}</h3>
+        <span style="flex:1"></span>
+        ${canSetup ? `<button type="button" class="ai-status-btn ${llm.configured ? "active" : ""}" id="btnToggleLlmSetup">${esc(statusText)} ⚙</button>`
+          : `<span class="ai-status-btn ${llm.configured ? "active" : ""}">${esc(statusText)}</span>`}
+      </div>
+      <form class="ai-row" id="aiPromptForm">
+        <div class="ai-input-wrap">
+          <input class="input" id="aiPromptIn" type="text" maxlength="300" value="${esc(S.prompt || "")}" placeholder="${esc(tv ? t.ai_ph_tv : t.ai_ph)}" autocomplete="off">
+          ${S.prompt ? `<button type="button" class="ai-clear-x" id="aiPromptClear" title="${esc(t.ai_clear)}">✕</button>` : ""}
+        </div>
+        <button type="submit" class="btn btn-primary" style="padding:11px 16px">✨ ${esc(t.ai_btn)}</button>
+      </form>
+      <div class="ai-chips">${examples.map(ex =>
+        `<button type="button" class="ai-chip" data-ai-ex="${esc(ex.q)}">${ex.icon} ${esc(ex.label)}</button>`).join("")}</div>
+      ${setupHtml}
+    </section>`;
+  }
+
+  function bindAiPrompt(tv) {
+    const box = $("#aiPromptBox"); if (!box) return;
+    const redraw = () => {
+      const el = $("#aiPromptBox");
+      if (el) { el.outerHTML = aiPromptBox(tv); bindAiPrompt(tv); }
+    };
+    const form = $("#aiPromptForm"), inp = $("#aiPromptIn");
+    if (form && inp) {
+      form.onsubmit = e => {
+        e.preventDefault();
+        S.prompt = inp.value.trim();
+        redraw();
+        recommend(true);
+      };
+    }
+    const clr = $("#aiPromptClear");
+    if (clr) clr.onclick = () => { S.prompt = ""; redraw(); recommend(); };
+    box.querySelectorAll("[data-ai-ex]").forEach(b => b.onclick = () => {
+      S.prompt = b.dataset.aiEx;
+      redraw();
+      recommend(true);
+    });
+    const tog = $("#btnToggleLlmSetup");
+    if (tog) tog.onclick = () => {
+      S.llmSetupOpen = !S.llmSetupOpen;
+      if (S.llmSetupOpen && !S.llmProviderDraft) S.llmProviderDraft = S.health?.llm?.provider || "gemini";
+      redraw();
+    };
+    const provSel = $("#llmProvSel");
+    if (provSel) provSel.onchange = () => { S.llmProviderDraft = provSel.value; redraw(); };
+    const detectBtn = $("#llmDetectBtn");
+    if (detectBtn) detectBtn.onclick = async () => {
+      detectBtn.disabled = true; detectBtn.textContent = "⏳ " + T().ai_detecting;
+      try { S.localModels = await api("/api/llm/local-models"); } catch { S.localModels = []; }
+      redraw();
+    };
+    box.querySelectorAll("[data-pick-local]").forEach(b => b.onclick = () => {
+      const m = (S.localModels || [])[+b.dataset.pickLocal]; if (!m) return;
+      S.llmProviderDraft = m.provider;
+      redraw();
+      const mi = $("#llmModelIn"), ui = $("#llmUrlIn");
+      if (mi) mi.value = m.model || "";
+      if (ui && m.url) ui.value = m.url;
+    });
+    const setupForm = $("#llmSetupForm");
+    if (setupForm) setupForm.onsubmit = async e => {
+      e.preventDefault();
+      const btn = $("#llmSaveBtn"); if (btn) btn.disabled = true;
+      const provider = $("#llmProvSel")?.value || "gemini";
+      const api_key = ($("#llmKeyIn")?.value || "").trim();
+      const model = ($("#llmModelIn")?.value || "").trim();
+      const base_url = ($("#llmUrlIn")?.value || "").trim();
+      try {
+        await api("/api/setup/llm", { method: "POST", body: JSON.stringify({ provider, api_key, model, base_url }) });
+        S.health = await api("/api/health");
+        S.llmSetupOpen = false;
+        S.llmProviderDraft = S.health?.llm?.provider || provider;
+        toast("✓ " + T().ai_saved);
+        redraw();
+        if (S.prompt) recommend();
+      } catch (err) {
+        toast(errMsg(err));
+        if (btn) btn.disabled = false;
+      }
+    };
+    const disBtn = $("#llmDisableBtn");
+    if (disBtn) disBtn.onclick = async () => {
+      disBtn.disabled = true;
+      try {
+        await api("/api/setup/llm", { method: "POST", body: JSON.stringify({ provider: "none" }) });
+        S.health = await api("/api/health");
+        S.llmSetupOpen = false; S.llmProviderDraft = "gemini";
+        toast(T().ai_disabled);
+        redraw();
+      } catch (err) { toast(errMsg(err)); disBtn.disabled = false; }
+    };
+  }
+
   function renderDiscover(mode = "movie") {
     S.mode = mode; const tv = mode === "tv";
     const t = T(); const n = now(); const dp = daypart(n.hour);
@@ -319,6 +457,8 @@
         </div>
         ${tv ? tvConnectCard() : connectCard()}
       </section>
+
+      ${aiPromptBox(tv)}
 
       <h2 class="section-title"><span class="num">1</span>${t.mood_title}
         <span class="chip accent small" id="activeMoodChip">${MOOD_EMOJI[S.mood] || ""} ${esc(t.moods[S.mood]?.[0] || "")}</span>
@@ -344,6 +484,7 @@
       </div>
       <section id="results"></section>`;
     bindTmdbSetup();
+    bindAiPrompt(tv);
     bindDiscover();
     const cached = tv ? S.tvResults : S.results;
     if (cached) renderResults(cached); else autoRecommend();
@@ -726,7 +867,7 @@
       const exclList = isAllWorks ? [...(extraExclude || [])] : [...S.hidden, ...(extraExclude || [])];
       const common = { ...payloadFilters, ...w, discovery: S.discovery, seed: S.seed, round: S._round || 0, disliked: (S.hidden || []).slice(-40),
         recent: hasPeople ? [] : store.get(recentKey, []).slice(-80), mood: S.mood, strategy: S.strategy, device: S.device, companion: S.companion, ...n, n: reqN,
-        lang: S.lang, region: S.region, exclude: exclList, only_new: S.onlyNew };
+        lang: S.lang, region: S.region, exclude: exclList, only_new: S.onlyNew, prompt: (S.prompt || "").trim() || null };
       const res = tv
         ? await api("/api/tv/recommend", { method: "POST", body: JSON.stringify({ ...common, profile_id: S.tvProfileId }) })
         : await api("/api/recommend", { method: "POST", body: JSON.stringify({ ...common, profile_id: S.profileId,
@@ -823,9 +964,14 @@
           `<button type="button" data-set-psort="${sk}" class="${(S.filters.person_sort || "score") === sk ? "on" : ""}">${sl}</button>`).join("")}</div>
         <span class="chip small">${esc(t.total_works(items.length))}</span>` : ""}
     </div>` : "";
+    const pPlan = res.prompt_plan;
+    const pSrcKey = (pPlan?.source || "").split(":")[0];
+    const pSrcLbl = t.ai_source_labels?.[pSrcKey] || pPlan?.source || "";
+    const promptChip = pPlan ? `<span class="chip accent small act-fchip">✨ “${esc(pPlan.summary)}” · ${esc(pSrcLbl)}<button type="button" data-rm-prompt>✕</button></span>` : "";
     box.innerHTML = `
       <h2 class="section-title"><span class="num">3</span>${t.results_title}
         <span class="chip accent small">${MOOD_EMOJI[res.context.effective_mood] || ""} ${moodLbl}</span>
+        ${promptChip}
         ${(S.filters.directors || []).map(p => personTagHTML(p, "director", true)).join("")}
         ${(S.filters.actors || []).map(p => personTagHTML(p, "actor", true)).join("")}
         ${activeNonPersonBadgesHTML()}
@@ -1195,6 +1341,15 @@
       e.preventDefault(); e.stopPropagation();
       S.filters.person_sort = setSort.dataset.setPsort;
       saveFilters(true, true);
+      return;
+    }
+    const rmPrompt = e.target.closest("[data-rm-prompt]");
+    if (rmPrompt) {
+      e.preventDefault(); e.stopPropagation();
+      S.prompt = "";
+      const pb = $("#aiPromptBox");
+      if (pb) { pb.outerHTML = aiPromptBox(S.mode === "tv"); bindAiPrompt(S.mode === "tv"); }
+      recommend();
       return;
     }
     const rmF = e.target.closest("[data-rm-fkind]");

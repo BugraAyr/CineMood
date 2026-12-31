@@ -38,6 +38,7 @@
 
 | Kategori | Neler Sunuyor? |
 |---|---|
+| ✨ **Serbest Metin AI İstek Kutusu (LLM)** | *"Yılbaşı gecesi karlı havada sıcak filmler"*, *"Interstellar gibi ama 2 saatten kısa"* gibi doğal dil isteklerini anlar. **Google Gemini API**, bilgisayarındaki **yerel Ollama / LM Studio** modelleri, **OpenAI**, **Groq** ya da anahtarsız yerleşik akıllı mod ile çalışır. |
 | 🎭 **24 Ruh Hâli & İzleme Tarzı** | Komik, **Kara Mizah**, İyi Hisset, **Sıcak & Samimi**, Rahat, Romantik, Duygusal, **Ağlamak İçin**, Nostaljik, **İlham & Başarı**, Düşündürücü, **Beyin Yakan**, Gizem & Sürpriz, **Psikolojik Gerilim**, **Suç & Soygun**, Gerilim & İntikam, Aksiyon & Macera, **Hayatta Kalma**, **Bilim Kurgu & Uzay**, **Fantastik Evren**, **Gerçek Hikâye**, **Destansı & Savaş**, Korku, Fark Etmez — üstelik **"Moduma eşlik et"** veya **"Modumu değiştir"** seçimiyle. |
 | 🌦️ **Canlı Bağlam Farkındalığı** | Günün dilimi, hafta içi/sonu, mevsim, **anlık hava durumu** (Open-Meteo, konum veya şehir), cihaz türü *(telefon / tablet / bilgisayar / TV)* ve eşlikçi *(tek / partner / arkadaş / aile)*. |
 | 🎞️ **Letterboxd & Dizi Profili** | Letterboxd kullanıcı adıyla hızlı bağlantı (resmi RSS) + tam geçmiş & watchlist için **ZIP/CSV dışa aktarım** yükleme. Diziler için CSV yükleme veya uygulama içi puanlama & izleme listesi. |
@@ -114,6 +115,9 @@ Bu repo **hiçbir kişisel API anahtarı içermez**; herkes kendi ücretsiz TMDB
 | Değişken | Zorunlu | Açıklama |
 |---|---|---|
 | `TMDB_API_KEY` | ✅ Önerilen | Ücretsiz TMDB v3 API anahtarı |
+| `LLM_PROVIDER` | ➖ Opsiyonel | Doğal dil arama için LLM sağlayıcısı: `gemini`, `ollama`, `openai`, `groq` *(arayüzdeki ⚙ panelinden de ayarlanır)* |
+| `GEMINI_API_KEY` | ➖ Opsiyonel | Ücretsiz Google Gemini API anahtarı ([aistudio.google.com/apikey](https://aistudio.google.com/apikey)) |
+| `OLLAMA_MODEL` / `OLLAMA_URL` | ➖ Opsiyonel | Yerel Ollama modeli (örn. `llama3.2`, `qwen2.5:7b` · varsayılan `http://127.0.0.1:11434`) |
 | `OMDB_API_KEY` | ➖ Opsiyonel | Rotten Tomatoes & Metacritic puanları ([omdbapi.com](https://www.omdbapi.com/apikey.aspx)) |
 | `DEFAULT_REGION` | ➖ Opsiyonel | "Nereden izlenir" bölgesi (varsayılan `TR`) |
 | `DOWNLOAD_IMDB_RATINGS` | ➖ Opsiyonel | Resmi IMDb puan veri setini otomatik indirir (`1` / `0`) |

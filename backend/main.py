@@ -17,6 +17,7 @@ from .context import MOODS
 from .engine import Engine
 from .filters import Filters
 from .external_ratings import IMDbRatings, OMDb
+from .llm import LLMPlanner
 from .recommender import Recommender
 from .tmdb import TMDB
 from .tv import TVRecommender
@@ -42,13 +43,22 @@ async def lifespan(app: FastAPI):
         print("   ⚠ TMDB unavailable (invalid key / no network) – offline mode")
     imdb = IMDbRatings()
     imdb.start_background()
-    state["rec"] = Recommender(engine, tmdb, imdb, OMDb())
-    state["tv"] = TVRecommender(engine, tmdb, imdb)
+    llm = LLMPlanner()
+    await llm.start()
+    llm_st = llm.status()
+    if llm_st["configured"]:
+        print(f"   ✓ LLM connected ({llm_st['provider']}: {llm_st['model']})")
+    else:
+        print("   ℹ LLM not configured – free-text search uses built-in heuristic matcher (configure Gemini / Ollama in UI or .env)")
+    state["rec"] = Recommender(engine, tmdb, imdb, OMDb(), llm=llm)
+    state["tv"] = TVRecommender(engine, tmdb, imdb, llm=llm)
     state["rec"].tv = state["tv"]
     state["tmdb"] = tmdb
     state["imdb"] = imdb
+    state["llm"] = llm
     print("✅ Ready → http://127.0.0.1:8000")
     yield
+    await llm.close()
     await tmdb.close()
 
 
@@ -138,6 +148,7 @@ class RecommendRequest(BaseModel):
     weather_kind: Optional[str] = Field(None, pattern="^(sunny|cloudy|rainy|snowy|stormy|foggy)$")
     weather_temp: Optional[float] = None
     discovery: str = Field("balanced", pattern="^(popular|balanced|gems)$")
+    prompt: Optional[str] = Field(None, max_length=300)
     seed: Optional[int] = Field(None, ge=0, le=2**31)
     round: int = Field(0, ge=0, le=50)       # how many times "recommend different" was pressed
 
@@ -193,6 +204,7 @@ class TVRecommendRequest(BaseModel):
     weather_kind: Optional[str] = Field(None, pattern="^(sunny|cloudy|rainy|snowy|stormy|foggy)$")
     weather_temp: Optional[float] = None
     discovery: str = Field("balanced", pattern="^(popular|balanced|gems)$")
+    prompt: Optional[str] = Field(None, max_length=300)
     seed: Optional[int] = Field(None, ge=0, le=2**31)
     round: int = Field(0, ge=0, le=50)       # how many times "recommend different" was pressed
 
@@ -220,6 +232,13 @@ class LogShowRequest(BaseModel):
 
 class TmdbSetupRequest(BaseModel):
     api_key: str
+
+
+class LlmSetupRequest(BaseModel):
+    provider: str = Field(..., pattern="^(gemini|ollama|openai|groq|none)$")
+    api_key: str = ""
+    model: str = ""
+    base_url: str = ""
 
 
 def _save_env_value(key: str, value: str):
@@ -252,11 +271,37 @@ async def health():
     r = rec()
     if not r.tmdb.available and r.tmdb.api_key:
         await r.tmdb.ensure_available()
-    return {"ok": True, "version": "2.2", "auth": bool(config.APP_PASSWORD), "tmdb": r.tmdb.available,
+    return {"ok": True, "version": "2.3", "auth": bool(config.APP_PASSWORD), "tmdb": r.tmdb.available,
             "tmdb_configured": bool(r.tmdb.api_key), "can_setup_tmdb": not config.REQUIRE_PASSWORD,
+            "llm": state["llm"].status(), "can_setup_llm": not config.REQUIRE_PASSWORD,
             "imdb": r.imdb.ready, "omdb": bool(r.omdb.key),
             "catalog": len(r.e.catalog), "region": config.DEFAULT_REGION,
             "moods": list(MOODS.keys()), "ml_users": sorted(int(u) for u in r.e.ratings["userId"].unique())}
+
+
+@app.get("/api/llm/local-models")
+async def llm_local_models(request: Request):
+    host = request.client.host if request.client else ""
+    if config.REQUIRE_PASSWORD or host not in ("127.0.0.1", "::1", "localhost"):
+        return []
+    return await state["llm"].list_local_models()
+
+
+@app.post("/api/setup/llm")
+async def setup_llm(req: LlmSetupRequest, request: Request):
+    """Allow local users to configure Gemini / Ollama / OpenAI / Groq live into .env (never committed to Git)."""
+    host = request.client.host if request.client else ""
+    if config.REQUIRE_PASSWORD or host not in ("127.0.0.1", "::1", "localhost"):
+        raise HTTPException(403, "setup_local_only")
+    for field_val in (req.api_key, req.model, req.base_url):
+        if "\n" in (field_val or "") or "\r" in (field_val or ""):
+            raise HTTPException(400, "invalid_llm_key")
+    ok, err, env_updates = await state["llm"].configure(req.provider, req.api_key, req.model, req.base_url)
+    if not ok:
+        raise HTTPException(400, err or "invalid_llm_key")
+    for k, v in env_updates.items():
+        _save_env_value(k, v)
+    return {"ok": True, "llm": state["llm"].status()}
 
 
 @app.post("/api/setup/tmdb")
@@ -324,7 +369,7 @@ async def recommend(req: RecommendRequest):
         device=req.device, companion=req.companion, hour=req.hour, weekday=req.weekday, month=req.month,
         n=req.n, lang=lang_code(req.lang), region=req.region.upper(), exclude=req.exclude, filters=req.filters(),
         partner_id=req.partner_id, weather=req.weather(), discovery=req.discovery, seed=req.seed,
-        round_=req.round, disliked=req.disliked, recent=req.recent)
+        round_=req.round, disliked=req.disliked, recent=req.recent, prompt=req.prompt)
 
 
 class LogMovieRequest(BaseModel):
@@ -507,7 +552,7 @@ async def tv_recommend(req: TVRecommendRequest):
         hour=req.hour, weekday=req.weekday, month=req.month, n=req.n, lang=lang_code(req.lang),
         region=req.region.upper(), exclude=req.exclude, filters=req.filters(),
         weather=req.weather(), discovery=req.discovery, seed=req.seed, round_=req.round,
-        disliked=req.disliked, recent=req.recent)
+        disliked=req.disliked, recent=req.recent, prompt=req.prompt)
 
 
 @app.get("/api/tv/{tv_id}")

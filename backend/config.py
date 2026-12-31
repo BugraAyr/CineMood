@@ -17,6 +17,16 @@ FRONTEND_DIR = ROOT_DIR / "frontend"
 
 TMDB_API_KEY = os.getenv("TMDB_API_KEY", "").strip()
 OMDB_API_KEY = os.getenv("OMDB_API_KEY", "").strip()      # optional (Rotten Tomatoes / Metacritic)
+LLM_PROVIDER = os.getenv("LLM_PROVIDER", "").strip().lower()   # gemini | ollama | openai | groq | "" (auto)
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
+OLLAMA_URL = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434").strip().rstrip("/")
+OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "").strip()
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
+OPENAI_BASE_URL = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").strip().rstrip("/")
+OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini").strip() or "gpt-4o-mini"
+GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
+GROQ_MODEL = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile").strip() or "llama-3.3-70b-versatile"
 APP_PASSWORD = os.getenv("APP_PASSWORD", "").strip()   # set when the app is reachable from the internet
 # on a Hugging Face Space (SPACE_ID is set by HF) the API refuses to serve profiles until APP_PASSWORD is set
 REQUIRE_PASSWORD = bool(os.getenv("SPACE_ID")) or os.getenv("REQUIRE_PASSWORD", "0") == "1"
